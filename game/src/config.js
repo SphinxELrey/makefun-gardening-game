@@ -99,6 +99,19 @@ export const SEASON_TINTS = [
   { glow: 'rgba(220,130,40,0.12)', grass: '#86bd58' },  // Autumn
 ];
 
+// The season goal: earn this many coins in one season. A good run
+// pays around 230–270 coins, so 250 is a stretch goal, not a given —
+// the bar should feel earned when it fills, and the season-end screen
+// says plainly whether the goal was met.
+export const SEASON_GOAL_COINS = 250;
+
+// Wilting: a planted crop left dry (moisture 0) at two day-ends in a
+// row wilts. Water — or rain — saves it before it is too late, and a
+// wilted crop stops growing until it is watered again.
+export const WILT_AFTER_DRY_DAYS = 2;
+// A wilted crop still sells, but for half its price while it stays wilted.
+export const WILT_VALUE_RATE = 0.5;
+
 // What the gardener starts with.
 export const START_COINS = 20;
 export const START_SEEDS = { radish: 4, lettuce: 2, sunflower: 1, tomato: 0, strawberry: 0, pumpkin: 0 };
