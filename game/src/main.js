@@ -2,8 +2,8 @@
 // One file, one job: boot the game, run the frame loop, move the gardener,
 // tick the day timer, and hand every action to the file that owns it.
 
-import { VIEW_W, VIEW_H, DAY_SECONDS, WALK_SPEED, POND, COLS, CAN_CAPACITY } from './config.js';
-import { createGarden, useToolOn, refillCan, nearPond, endDay, plotCenter, plotAtPoint, say, isMature } from './garden.js';
+import { VIEW_W, VIEW_H, DAY_SECONDS, WALK_SPEED, POND, COLS } from './config.js';
+import { createGarden, useToolOn, refillCan, nearPond, endDay, plotCenter, plotAtPoint, say, isMature, canCapacityOf, fertilizeAt, upgradeCan, sellBasketAtMarket, nearMarket, isMarketDay, aphidsTomorrow } from './garden.js';
 import { createInput } from './input.js';
 import { drawGame } from './render.js';
 import { sfx, startMusic, setMuted } from './sound.js';
@@ -76,6 +76,10 @@ function playEvent(event) {
   else if (event === 'uproot') sfx.weed();
   else if (event === 'refill') sfx.refill();
   else if (event === 'empty') sfx.click();
+  else if (event === 'fertilize') sfx.plant();
+  else if (event === 'compost') sfx.weed();
+  else if (event === 'market') { sfx.harvest(); sfx.coin(); }
+  else if (event === 'upgrade') { sfx.coin(); sfx.harvest(); }
 }
 
 function sleep() {
@@ -172,8 +176,25 @@ const input = createInput(canvas, state, {
   onStart: () => startNewGame(),
   onContinue: () => continueGame(),
   onUseNearest: () => {
+    // On a market day, E beside the stall sells the basket instead of
+    // using the tool — the stall is the day's business.
+    if (isMarketDay(state.day) && nearMarket(state)) {
+      const event = sellBasketAtMarket(state);
+      playEvent(event);
+      if (event === 'market') saveNow();
+      return;
+    }
     const i = nearestPlot();
     if (i !== null) actOnPlot(i);
+  },
+  // F feeds the bed at the gardener's feet; G gilds the can.
+  onFertilize: () => {
+    const i = nearestPlot();
+    if (i === null) { say(state, 'Stand beside a planted bed to fertilize'); return; }
+    playEvent(fertilizeAt(state, i));
+  },
+  onUpgradeCan: () => {
+    playEvent(upgradeCan(state));
   },
 });
 
@@ -199,6 +220,11 @@ window.__sunnypatch = {
   state,
   endDay: () => finishDay(),
   useToolOn: (i) => actOnPlot(i),
+  fertilizeAt: (i) => playEvent(fertilizeAt(state, i)),
+  upgradeCan: () => playEvent(upgradeCan(state)),
+  sellBasketAtMarket: () => playEvent(sellBasketAtMarket(state)),
+  nearMarket: () => nearMarket(state),
+  isMarketDay: (d) => isMarketDay(d),
   saveGame: () => saveNow(true),
   loadSave,
   hasSave,
@@ -214,11 +240,17 @@ function step(now) {
   if (state.started && !state.over && !state.paused && !state.shot) {
     state.dayTimeLeft -= dt;
     // Dusk: the last ten seconds warn once with a toast and a pulsing HUD.
+    // On the evening before the first aphids, the warning says so too.
     if (state.dayTimeLeft <= 10 && state.dayTimeLeft > 0) {
       state.dusk = true;
       if (!state.duskToastShown) {
         state.duskToastShown = true;
-        say(state, 'The sun is setting — finish up!');
+        if (aphidsTomorrow(state)) {
+          state.aphidWarningShown = true;
+          say(state, 'The sun is setting — finish up! 🐛 Aphids are coming tomorrow!');
+        } else {
+          say(state, 'The sun is setting — finish up!');
+        }
       }
     }
     if (state.dayTimeLeft <= 0) finishDay();
@@ -281,7 +313,7 @@ function step(now) {
   // so a tap that lands a little short still works. It fires once per
   // emptying — a full can never triggers it, so no sound or toast spam.
   if (state.started && !state.over && !state.paused && !state.shot
-    && g.can < CAN_CAPACITY && nearPond(state)) {
+    && g.can < canCapacityOf(g) && nearPond(state)) {
     playEvent(refillCan(state));
     say(state, 'Can refilled at the pond!');
   }
