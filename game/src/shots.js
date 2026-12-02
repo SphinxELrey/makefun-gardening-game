@@ -150,6 +150,15 @@ export const SHOTS = {
     plantAt(state, 23, 'pumpkin', 4);
     state.plots[3].pest = true;
     state.plots[16].weed = true;
+    // Two beds left thirsty on purpose: a wilted radish beside a ripe
+    // pumpkin, and a wilted ripe pumpkin between healthy beds — the
+    // wilt reads against the healthy green around it.
+    state.plots[8].wilted = true;
+    state.plots[8].dryStreak = 2;
+    state.plots[8].moisture = 0;
+    state.plots[13].wilted = true;
+    state.plots[13].dryStreak = 2;
+    state.plots[13].moisture = 0;
     placeGardener(state, 640, 595);
     state.dayTimeLeft = 28;
   },
