@@ -19,6 +19,9 @@ node _tools/serve.mjs
 - **WASD / arrow keys** — move. **E** — use the held tool on the nearest bed.
 - **1 Hoe** — till soil, pull weeds. **2 Seeds** — plant the chosen crop (1–6 pick the crop). **3 Watering can** — water a bed (6 pours; refill at the pond). **4 Sickle** — harvest ripe crops. **5 Bug net** — shoo aphids.
 - **N** — sleep and end the day early. **M** — mute. **P** — pause. **R** — plant another season after the final screen.
+- **Market days 5, 10, 15** — a stall opens at the garden's right edge; stand beside it and press **E** to sell your harvest basket at 1.5×.
+- **F** — fertilizer: 15 coins for +2 growth on the bed at your feet, once a day per bed. **G** — golden can: 40 coins for 12 pours instead of 8, until the season turns.
+- Pulling a weed composts it: the nearest bed still growing gains +1 growth at once.
 
 ## The crops
 
