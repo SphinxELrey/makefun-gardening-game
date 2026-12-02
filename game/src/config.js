@@ -121,6 +121,27 @@ export const PEST_FIRST_DAY = 3;
 export const PESTS_PER_DAY = [0, 1, 1, 2];
 export const WEEDS_PER_DAY = [0, 1, 1, 2];
 
+// Market day: on days 5, 10 and 15 a stall opens at the garden's right
+// edge, buying the harvest basket back at one and a half times the
+// usual price — a good reason to hold a harvest for the market.
+export const MARKET_DAYS = [5, 10, 15];
+export const MARKET_RATE = 1.5;
+export const MARKET = { x: 1150, y: 300 };
+
+// Fertilizer: 15 coins for two growth points at once, on the bed at the
+// gardener's feet. One dose per bed per day — the soil can only take
+// so much richness before it stops helping.
+export const FERTILIZER_COST = 15;
+export const FERTILIZER_POINTS = 2;
+
+// The golden can: 40 coins for a bigger can (12 pours instead of 8)
+// that stays golden until the season turns, then goes back to plain tin.
+export const CAN_UPGRADE_COST = 40;
+export const CAN_UPGRADED_CAPACITY = 12;
+
+// Compost: a pulled weed feeds the nearest growing bed one point at once.
+export const COMPOST_POINTS = 1;
+
 // Palette: the garden's own warm greens and earth.
 export const COLORS = {
   grassLight: '#8fce62',
