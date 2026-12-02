@@ -6,9 +6,11 @@ import {
   createGarden, useToolOn, endDay, refillCan, nearPond, stageOf, isMature,
   seasonOf, seasonName, starCropOf, scoreOf, plotAtPoint, cropById,
   decideRain, companionOf, hasCompanion, goalMet, sellPrice,
+  isMarketDay, nearMarket, marketBasketValue, sellBasketAtMarket,
+  fertilizeAt, upgradeCan, canCapacityOf, aphidsTomorrow, firstAphidDay,
 } from '../game/src/garden.js';
 import { serializeState, applySave } from '../game/src/save.js';
-import { DAY_SECONDS, WALK_SPEED, CAN_CAPACITY, SEASON_TINTS, POND, POND_CLICK_RADIUS, POND_WALK_OFFSET, POND_REFILL_RADIUS, SEASON_GOAL_COINS, WILT_AFTER_DRY_DAYS } from '../game/src/config.js';
+import { DAY_SECONDS, WALK_SPEED, CAN_CAPACITY, SEASON_TINTS, POND, POND_CLICK_RADIUS, POND_WALK_OFFSET, POND_REFILL_RADIUS, SEASON_GOAL_COINS, WILT_AFTER_DRY_DAYS, MARKET, MARKET_DAYS, MARKET_RATE, FERTILIZER_COST, FERTILIZER_POINTS, CAN_UPGRADE_COST, CAN_UPGRADED_CAPACITY, COMPOST_POINTS } from '../game/src/config.js';
 import { makeRng } from '../game/src/random.js';
 import { drawGame } from '../game/src/render.js';
 
@@ -561,6 +563,265 @@ const rng = makeRng(7);
   threw = null;
   try { drawGame(stubCtx, g3, 3000); } catch (e) { threw = e; }
   check('goal-missed season end draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+}
+
+// 21. Market day: the stall opens on days 5, 10 and 15, and buys the
+// harvest basket back at one and a half times the usual price.
+{
+  check('market days are 5, 10 and 15', MARKET_DAYS.join(',') === '5,10,15');
+  check('market rate is 1.5x', MARKET_RATE === 1.5);
+  check('day 5 is a market day', isMarketDay(5));
+  check('day 10 is a market day', isMarketDay(10));
+  check('day 15 is a market day', isMarketDay(15));
+  check('day 4 is not a market day', !isMarketDay(4));
+  check('day 6 is not a market day', !isMarketDay(6));
+  check('day 14 is not a market day', !isMarketDay(14));
+
+  // The stall is at the garden's right edge; beside it counts, spawn does not.
+  const s = createGarden(7);
+  check('spawn is far from the stall', !nearMarket(s));
+  s.gardener.x = MARKET.x - 80; s.gardener.y = MARKET.y;
+  check('beside the stall counts as near', nearMarket(s));
+  s.gardener.x = MARKET.x; s.gardener.y = MARKET.y;
+  check('on the stall counts as near', nearMarket(s));
+
+  // The basket's market value: radish 6 -> 9, star lettuce 24 -> 36.
+  const v = createGarden(7);
+  v.day = 5; // Spring: lettuce is the star crop
+  v.basket = { radish: 2, lettuce: 1 };
+  check('market values the basket at 1.5x', marketBasketValue(v) === 2 * 9 + 36, `got ${marketBasketValue(v)}`);
+  check('empty basket is worth nothing', marketBasketValue(createGarden(7)) === 0);
+
+  // Selling: coins land, the basket empties, the season goal counts it.
+  const m = createGarden(7);
+  m.day = 5;
+  m.basket = { radish: 2, lettuce: 1 };
+  m.gardener.x = MARKET.x - 80; m.gardener.y = MARKET.y;
+  const before = m.coins;
+  check('market sell pays out', sellBasketAtMarket(m) === 'market' && m.coins === before + 54);
+  check('market sell counts toward the goal', m.coinsEarned === 54);
+  check('market sell empties the basket', Object.keys(m.basket).length === 0);
+  check('selling an empty basket is a no-op', sellBasketAtMarket(m) === 'noop' && m.coins === before + 54);
+
+  // Off the market day, or away from the stall, nothing sells.
+  const off = createGarden(7);
+  off.day = 4;
+  off.basket = { radish: 2 };
+  off.gardener.x = MARKET.x; off.gardener.y = MARKET.y;
+  check('no market off market day', sellBasketAtMarket(off) === 'noop' && off.coins === 20 && off.basket.radish === 2);
+  const far = createGarden(7);
+  far.day = 5;
+  far.basket = { radish: 2 };
+  check('no market away from the stall', sellBasketAtMarket(far) === 'noop' && far.coins === 20 && far.basket.radish === 2);
+
+  // The basket round-trips in saves, so a market sale survives a reload.
+  const sv = createGarden(7);
+  sv.basket = { radish: 3, pumpkin: 1 };
+  const data = serializeState(sv);
+  const w = createGarden(7);
+  check('basket restores from save', applySave(w, data) && w.basket.radish === 3 && w.basket.pumpkin === 1);
+  w.day = 5;
+  check('market value survives a reload', marketBasketValue(w) === 3 * 9 + 60);
+}
+
+// 22. Fertilizer: 15 coins, +2 growth at once, once per bed per day.
+{
+  check('fertilizer costs 15', FERTILIZER_COST === 15);
+  check('fertilizer gives 2 points', FERTILIZER_POINTS === 2);
+  const s = createGarden(7);
+  s.coins = 50;
+  s.gardener.tool = 'hoe'; useToolOn(s, 0);
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'tomato'; useToolOn(s, 0);
+  check('fertilizer grows the bed', fertilizeAt(s, 0) === 'fertilize' && s.plots[0].crop.points === 2);
+  check('fertilizer charges 15', s.coins === 50 - 8 - 15);
+  check('one dose a day per bed', fertilizeAt(s, 0) === 'noop' && s.plots[0].crop.points === 2 && s.coins === 27);
+  // A new day resets the dose — the tomato is dry, so only the dose moves it.
+  endDay(s, { next: () => 0.9, chance: () => false });
+  check('a new day allows another dose', fertilizeAt(s, 0) === 'fertilize' && s.plots[0].crop.points === 4);
+
+  // Broke gardeners, empty beds, wilted beds and ripe beds all refuse.
+  const poor = createGarden(7);
+  poor.coins = 10;
+  poor.gardener.tool = 'hoe'; useToolOn(poor, 0);
+  poor.gardener.tool = 'seeds'; poor.gardener.seedId = 'radish'; useToolOn(poor, 0);
+  check('poor gardener cannot fertilize', fertilizeAt(poor, 0) === 'noop' && poor.coins === 10 && poor.plots[0].crop.points === 0);
+  const empty = createGarden(7);
+  empty.coins = 50;
+  check('empty bed refuses fertilizer', fertilizeAt(empty, 0) === 'noop' && empty.coins === 50);
+  const wilted = createGarden(7);
+  wilted.coins = 50;
+  wilted.gardener.tool = 'hoe'; useToolOn(wilted, 0);
+  wilted.gardener.tool = 'seeds'; wilted.gardener.seedId = 'radish'; useToolOn(wilted, 0);
+  wilted.plots[0].wilted = true;
+  check('wilted bed refuses fertilizer', fertilizeAt(wilted, 0) === 'noop' && wilted.plots[0].crop.points === 0);
+  const ripe = createGarden(7);
+  ripe.coins = 50;
+  ripe.gardener.tool = 'hoe'; useToolOn(ripe, 0);
+  ripe.gardener.tool = 'seeds'; ripe.gardener.seedId = 'radish'; useToolOn(ripe, 0);
+  ripe.plots[0].crop.points = 1;
+  check('ripe bed refuses fertilizer', fertilizeAt(ripe, 0) === 'noop' && ripe.plots[0].crop.points === 1);
+
+  // The fertilized flag round-trips; old saves load unfertilized.
+  const sv = createGarden(7);
+  sv.plots[2].tilled = true; sv.plots[2].crop = { id: 'tomato', points: 1 }; sv.plots[2].fertilized = true;
+  const data = serializeState(sv);
+  check('save carries fertilizer', data.plots[2].fertilized === true);
+  const w = createGarden(7);
+  check('fertilizer restores from save', applySave(w, data) && w.plots[2].fertilized === true);
+  const old = JSON.parse(JSON.stringify(data));
+  delete old.plots[2].fertilized;
+  const older = createGarden(7);
+  check('old saves load unfertilized', applySave(older, old) && older.plots[2].fertilized === false);
+
+  // Render: a fertilized garden and a market-day garden draw cleanly.
+  const stubCtx = new Proxy({}, {
+    get(_t, prop) {
+      if (prop === 'measureText') return () => ({ width: 50 });
+      if (prop === 'canvas') return {};
+      return () => {};
+    },
+    set() { return true; },
+  });
+  const g1 = createGarden(7);
+  g1.started = true; g1.day = 5;
+  g1.plots[2].tilled = true; g1.plots[2].crop = { id: 'tomato', points: 2 }; g1.plots[2].fertilized = true;
+  g1.gardener.tool = 'seeds'; g1.gardener.seedId = 'lettuce';
+  let threw = null;
+  try { drawGame(stubCtx, g1, 1000); } catch (e) { threw = e; }
+  check('fertilized market garden draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const g2 = createGarden(7);
+  g2.started = true; g2.day = 5; g2.basket = { radish: 2 };
+  g2.gardener.x = MARKET.x - 80; g2.gardener.y = MARKET.y;
+  threw = null;
+  try { drawGame(stubCtx, g2, 2000); } catch (e) { threw = e; }
+  check('stall hint draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const g3 = createGarden(7);
+  g3.started = true; g3.day = 10;
+  g3.gardener.canUpgraded = true; g3.gardener.canCapacity = 12; g3.gardener.can = 12;
+  threw = null;
+  try { drawGame(stubCtx, g3, 3000); } catch (e) { threw = e; }
+  check('golden can draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+}
+
+// 23. Aphid warning: the evening before the first aphids, the dusk
+// toast says so, and the calendar marks the morning they arrive.
+{
+  // The first day end that sows any aphid is day 4 (one pest), so the
+  // first aphid morning is day 5 — verified live, not from the comment.
+  check('first aphid morning is day 5', firstAphidDay() === 5);
+  const eve = createGarden(7);
+  eve.day = 4;
+  check('dusk of day 4 warns of aphids', aphidsTomorrow(eve) === true);
+  const early = createGarden(7);
+  early.day = 3;
+  check('dusk of day 3 does not warn', aphidsTomorrow(early) === false);
+  const late = createGarden(7);
+  late.day = 5;
+  check('day 5 is too late to warn', aphidsTomorrow(late) === false);
+  const warned = createGarden(7);
+  warned.day = 4; warned.aphidWarningShown = true;
+  check('the warning fires only once', aphidsTomorrow(warned) === false);
+
+  // The morning after the warning really has aphids on a grown crop.
+  const s = createGarden(7);
+  s.day = 4;
+  s.gardener.tool = 'hoe'; useToolOn(s, 0);
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'radish'; useToolOn(s, 0);
+  s.gardener.tool = 'water'; useToolOn(s, 0);
+  endDay(s, { next: () => 0.1, chance: () => false });
+  check('aphids arrive on the warned morning', s.day === 5 && s.plots.some((p) => p.pest));
+  // And the morning before the warning has none.
+  const t = createGarden(7);
+  t.day = 3;
+  t.gardener.tool = 'hoe'; useToolOn(t, 0);
+  t.gardener.tool = 'seeds'; t.gardener.seedId = 'radish'; useToolOn(t, 0);
+  t.gardener.tool = 'water'; useToolOn(t, 0);
+  endDay(t, { next: () => 0.1, chance: () => false });
+  check('no aphids before the warned morning', t.day === 4 && !t.plots.some((p) => p.pest));
+}
+
+// 24. Golden can: 40 coins for twelve pours, golden until the season turns.
+{
+  check('golden can costs 40', CAN_UPGRADE_COST === 40);
+  check('golden can holds 12', CAN_UPGRADED_CAPACITY === 12);
+  const s = createGarden(7);
+  s.coins = 50;
+  check('plain can holds 8', canCapacityOf(s.gardener) === 8);
+  check('upgrade gilds the can', upgradeCan(s) === 'upgrade' && s.gardener.canUpgraded && canCapacityOf(s.gardener) === 12);
+  check('upgrade fills the can', s.gardener.can === 12);
+  check('upgrade charges 40', s.coins === 10);
+  check('second upgrade is a no-op', upgradeCan(s) === 'noop' && s.coins === 10);
+  // A golden can refills to twelve at the pond.
+  s.gardener.can = 5;
+  check('golden refill fills to 12', refillCan(s) === 'refill' && s.gardener.can === 12);
+  // Broke gardeners cannot gild.
+  const poor = createGarden(7);
+  poor.coins = 20;
+  check('poor gardener cannot upgrade', upgradeCan(poor) === 'noop' && !poor.gardener.canUpgraded && poor.coins === 20);
+  // The season turn takes the gold away: Spring day 5 to Summer day 6.
+  const turn = createGarden(7);
+  turn.day = 5;
+  turn.coins = 50;
+  upgradeCan(turn);
+  turn.gardener.can = 11;
+  endDay(turn, { next: () => 0.9, chance: () => false });
+  check('season turn ungilds the can', turn.day === 6 && !turn.gardener.canUpgraded && canCapacityOf(turn.gardener) === 8);
+  check('season turn clamps the can to 8', turn.gardener.can === 8);
+  // But within the season it survives the night.
+  const stay = createGarden(7);
+  stay.day = 2;
+  stay.coins = 50;
+  upgradeCan(stay);
+  endDay(stay, { next: () => 0.9, chance: () => false });
+  check('golden can survives within its season', stay.day === 3 && stay.gardener.canUpgraded && canCapacityOf(stay.gardener) === 12);
+  // The upgrade round-trips; old saves load a plain can.
+  const sv = createGarden(7);
+  sv.coins = 50;
+  upgradeCan(sv);
+  const data = serializeState(sv);
+  const w = createGarden(7);
+  check('golden can restores from save', applySave(w, data) && w.gardener.canUpgraded && canCapacityOf(w.gardener) === 12);
+  const old = JSON.parse(JSON.stringify(data));
+  delete old.gardener.canCapacity; delete old.gardener.canUpgraded; delete old.gardener.upgradedSeason;
+  const older = createGarden(7);
+  check('old saves load a plain can', applySave(older, old) && !older.gardener.canUpgraded && canCapacityOf(older.gardener) === 8);
+  older.gardener.can = 5;
+  check('plain refill still fills to 8', refillCan(older) === 'refill' && older.gardener.can === 8);
+}
+
+// 25. Compost: a pulled weed feeds the nearest bed still growing.
+{
+  check('compost gives 1 point', COMPOST_POINTS === 1);
+  const s = createGarden(7);
+  s.gardener.tool = 'hoe';
+  [0, 5].forEach((i) => useToolOn(s, i));
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'radish'; useToolOn(s, 5);
+  s.plots[0].weed = true;
+  check('pulled weed composts the nearest bed', useToolOn(s, 0) === 'compost' && !s.plots[0].weed && s.plots[5].crop.points === 1);
+  check('weeding still counts', s.stats.weedsPulled === 1);
+  // The nearest bed wins: a radish next door beats one across the garden.
+  const n = createGarden(7);
+  n.gardener.tool = 'hoe';
+  [0, 1, 12].forEach((i) => useToolOn(n, i));
+  n.gardener.tool = 'seeds'; n.gardener.seedId = 'radish';
+  useToolOn(n, 1); useToolOn(n, 12);
+  n.plots[0].weed = true;
+  useToolOn(n, 0);
+  check('compost picks the nearest bed', n.plots[1].crop.points === 1 && n.plots[12].crop.points === 0);
+  // Ripe and wilted beds are skipped: the compost finds the growing one.
+  const r = createGarden(7);
+  r.gardener.tool = 'hoe';
+  [0, 1, 2].forEach((i) => useToolOn(r, i));
+  r.gardener.tool = 'seeds'; r.gardener.seedId = 'radish';
+  useToolOn(r, 1); useToolOn(r, 2);
+  r.plots[1].crop.points = 1; // ripe
+  r.plots[0].weed = true;
+  check('compost skips a ripe bed', useToolOn(r, 0) === 'compost' && r.plots[2].crop.points === 1 && r.plots[1].crop.points === 1);
+  // With nothing growing, the weed is just pulled, as before.
+  const e = createGarden(7);
+  e.gardener.tool = 'hoe'; useToolOn(e, 0);
+  e.plots[0].weed = true;
+  check('no crop, no compost', useToolOn(e, 0) === 'weed' && !e.plots[0].weed);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
