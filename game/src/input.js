@@ -101,6 +101,11 @@ export function createInput(canvas, state, hooks) {
 
     // E uses the held tool on the nearest bed.
     if (key === 'e') hooks.onUseNearest();
+    // F feeds the bed at the gardener's feet: 15 coins, +2 growth, once
+    // a day per bed. G gilds the watering can: 40 coins, 12 pours, this
+    // season only. Both keys were free — no tool or menu owns them.
+    if (key === 'f') hooks.onFertilize();
+    if (key === 'g') hooks.onUpgradeCan();
     // Space waters the bed the gardener stands beside, when the can is held.
     if (key === ' ' && state.gardener.tool === 'water') {
       event.preventDefault();
