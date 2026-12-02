@@ -6,9 +6,9 @@
 import {
   VIEW_W, VIEW_H, COLS, ROWS, PLOT_W, PLOT_H, PLOT_GAP_X, PLOT_GAP_Y,
   GARDEN_X, GARDEN_Y, CROPS, TOOLS, POND, DAY_SECONDS, CAN_CAPACITY,
-  SEASON_GOAL_COINS,
+  SEASON_GOAL_COINS, MARKET, MARKET_DAYS, FERTILIZER_COST, CAN_UPGRADE_COST,
 } from './config.js';
-import { cropById, plotCenter, stageOf, isStarCrop, seasonName, scoreOf, seasonOf, starCropOf, companionOf, hasCompanion, goalMet } from './garden.js';
+import { cropById, plotCenter, stageOf, isStarCrop, seasonName, scoreOf, seasonOf, starCropOf, companionOf, hasCompanion, goalMet, isMarketDay, nearMarket, firstAphidDay, marketBasketValue, canCapacityOf } from './garden.js';
 import { makeRng } from './random.js';
 import {
   V7, shade, mix, alpha, CROP_LOOK, TREE_LOOK, SEASON_LOOK,
@@ -209,10 +209,12 @@ export function drawGame(ctx, state, time) {
   drawButterflies(ctx, time);
   drawSeasonBits(ctx, state, time);
   drawGardener(ctx, state, time);
+  drawMarketStall(ctx, state, time);
   drawForeground(ctx, time);
   drawRain(ctx, state, time);
   drawPopups(ctx, state);
   drawTopBar(ctx, state, time);
+  drawMarketBanner(ctx, state, time);
   drawToolbar(ctx, state);
   drawBottomBar(ctx, state, time);
   drawCompanionHint(ctx, state);
@@ -1013,6 +1015,17 @@ function drawPlots(ctx, state, time) {
       ctx.fillText('♥', x + 19, y + 20);
       ctx.textAlign = 'left';
     }
+    // A fertilized bed glints gold: sparkles over the plant and a gold
+    // star at the bed's corner, so the dose shows in the picture.
+    if (plot.fertilized) {
+      sparkle(ctx, c.x - 20, c.y - 34, 4, 0.7 + 0.3 * Math.sin(time * 0.005 + i));
+      sparkle(ctx, c.x + 22, c.y - 28, 3.5, 0.7 + 0.3 * Math.sin(time * 0.005 + i + 2));
+      ctx.fillStyle = V7.sun;
+      ctx.font = font(15, 700);
+      ctx.textAlign = 'center';
+      ctx.fillText('✦', x + 12, y + PLOT_H - 8);
+      ctx.textAlign = 'left';
+    }
   });
 }
 
@@ -1496,8 +1509,8 @@ function drawPopups(ctx, state) {
   for (const p of state.popups) {
     const age = nowMs - p.at;
     const rise = (age / 1300) * 28;
-    const alpha = age > 800 ? Math.max(0, 1 - (age - 800) / 500) : 1;
-    ctx.globalAlpha = alpha;
+    const fade = age > 800 ? Math.max(0, 1 - (age - 800) / 500) : 1;
+    ctx.globalAlpha = fade;
     ctx.strokeStyle = alpha(V7.ink, 0.85);
     ctx.lineWidth = 3;
     ctx.strokeText(p.text, p.x, p.y - rise);
@@ -1646,14 +1659,16 @@ function drawGardener(ctx, state, time) {
   const hx = x + dir * 14;
   const hy = y - 2;
   if (g.tool === 'water') {
-    // The can is the proof of watering: big, blue, dripping.
-    ctx.fillStyle = V7.pond;
+    // The can is the proof of watering: big, blue, dripping — gold
+    // while the upgrade lasts, so the garden shows it too.
+    const canCol = g.canUpgraded ? V7.sun : V7.pond;
+    ctx.fillStyle = canCol;
     roundRect(ctx, hx - 2, hy - 10, 21, 15, 4);
     ctx.fill();
-    ctx.fillStyle = shade(V7.pond, 0.75);
+    ctx.fillStyle = shade(canCol, 0.75);
     ctx.fillRect(hx + 17, hy - 6, 10, 4);
     ctx.beginPath(); ctx.arc(hx - 4, hy - 10, 5, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = V7.pond;
+    ctx.fillStyle = canCol;
     for (let d = 0; d < 3; d++) {
       const dy = ((time * 0.05 + d * 9) % 26);
       ctx.beginPath(); ctx.arc(hx + 29, hy + 4 + dy, 2.4, 0, Math.PI * 2); ctx.fill();
@@ -1687,6 +1702,153 @@ function drawGardener(ctx, state, time) {
   }
 }
 
+// ---- the market stall ------------------------------------------------------
+
+// The market stall, open on days 5, 10 and 15 at the garden's right edge:
+// a striped awning, a wooden counter full of produce, a MARKET sign and a
+// gold 1.5× tag — the day's business, impossible to walk past.
+function drawMarketStall(ctx, state, time) {
+  if (!isMarketDay(state.day)) return;
+  const sx = MARKET.x;
+  const sy = MARKET.y;
+  // A soft shadow grounds the stall on the path.
+  ctx.fillStyle = alpha(V7.ink, 0.14);
+  ctx.beginPath(); ctx.ellipse(sx, sy + 48, 74, 12, 0, 0, Math.PI * 2); ctx.fill();
+  // When the basket has something to sell, a slow gold pulse calls the
+  // gardener over — the stall is where the coins are.
+  const basketValue = marketBasketValue(state);
+  if (state.started && !state.over && basketValue > 0) {
+    const pulse = 0.3 + 0.25 * Math.sin(time * 0.005);
+    ctx.strokeStyle = alpha(V7.sun, pulse);
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.ellipse(sx, sy - 6, 84, 66, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  // Two posts hold the awning up.
+  ctx.fillStyle = V7.wood;
+  ctx.fillRect(sx - 62, sy - 44, 7, 88);
+  ctx.fillRect(sx + 55, sy - 44, 7, 88);
+  // The counter: planks, a pale top edge, and a dark base line.
+  ctx.fillStyle = shade(V7.wood, 0.9);
+  roundRect(ctx, sx - 68, sy + 8, 136, 38, 6);
+  ctx.fill();
+  ctx.fillStyle = V7.wood;
+  roundRect(ctx, sx - 68, sy + 8, 136, 10, 5);
+  ctx.fill();
+  ctx.strokeStyle = alpha(V7.ink, 0.35);
+  ctx.lineWidth = 2;
+  for (const dx of [-34, 0, 34]) {
+    ctx.beginPath(); ctx.moveTo(sx + dx, sy + 20); ctx.lineTo(sx + dx, sy + 44); ctx.stroke();
+  }
+  // Produce on the counter: three little baskets, each with its own crop.
+  const baskets = [
+    { dx: -44, fruit: V7.red },
+    { dx: -8, fruit: V7.deepLeaf },
+    { dx: 28, fruit: V7.sun },
+  ];
+  for (const b of baskets) {
+    ctx.fillStyle = shade(V7.wood, 0.7);
+    ctx.beginPath(); ctx.arc(sx + b.dx, sy + 6, 11, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = b.fruit;
+    for (const [ox, oy] of [[-5, -2], [0, -5], [5, -2]]) {
+      ctx.beginPath(); ctx.arc(sx + b.dx + ox, sy + 6 + oy, 3.4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // A stack of gold coins at the counter's right end.
+  ctx.fillStyle = V7.sun;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath(); ctx.ellipse(sx + 54, sy + 2 - i * 4, 8, 3, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = alpha(V7.ink, 0.5);
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.ellipse(sx + 54, sy - 10, 8, 3, 0, 0, Math.PI * 2); ctx.stroke();
+  // The striped awning: red and cream panels over a dark rim, with a
+  // scalloped edge so it reads as cloth, not a roof.
+  const stripes = [V7.red, V7.cream, V7.red, V7.cream, V7.red, V7.cream];
+  for (let i = 0; i < 6; i++) {
+    ctx.fillStyle = stripes[i];
+    const x0 = sx - 72 + i * 24;
+    ctx.beginPath();
+    ctx.moveTo(x0, sy - 62);
+    ctx.lineTo(x0 + 24, sy - 62);
+    ctx.lineTo(x0 + 20, sy - 34);
+    ctx.lineTo(x0 + 4, sy - 34);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = V7.red;
+  for (let i = 0; i < 6; i++) {
+    ctx.beginPath(); ctx.arc(sx - 60 + i * 24, sy - 34, 6, 0, Math.PI); ctx.fill();
+  }
+  // The MARKET sign hangs from the awning, gold-bordered cream.
+  ctx.fillStyle = alpha(V7.ink, 0.2);
+  roundRect(ctx, sx - 43, sy - 30, 86, 24, 6);
+  ctx.fill();
+  ctx.fillStyle = V7.cream;
+  roundRect(ctx, sx - 45, sy - 32, 86, 24, 6);
+  ctx.fill();
+  ctx.strokeStyle = V7.sun;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = V7.ink;
+  ctx.font = font(15, 700);
+  ctx.textAlign = 'center';
+  ctx.fillText('MARKET', sx - 2, sy - 15);
+  ctx.textAlign = 'left';
+  // The 1.5× tag hangs off the counter's front, so the deal is on the stall.
+  ctx.fillStyle = V7.sun;
+  roundRect(ctx, sx - 22, sy + 48, 44, 20, 6);
+  ctx.fill();
+  ctx.strokeStyle = alpha(V7.ink, 0.5);
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = V7.ink;
+  ctx.font = font(13, 700);
+  ctx.textAlign = 'center';
+  ctx.fillText('1.5×', sx, sy + 63);
+  ctx.textAlign = 'left';
+  // Beside the stall with a basket to sell, the stall says so plainly.
+  if (state.started && !state.over && basketValue > 0 && nearMarket(state)) {
+    const text = `Press E — sell for +${basketValue} 🪙`;
+    ctx.font = font(15, 700);
+    const w = ctx.measureText(text).width + 24;
+    panelShadow(ctx, sx - w / 2, sy - 108, w, 28, 10);
+    ctx.fillStyle = alpha(V7.cream, 0.97);
+    roundRect(ctx, sx - w / 2, sy - 108, w, 28, 10);
+    ctx.fill();
+    ctx.strokeStyle = V7.sun;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = V7.ink;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, sx, sy - 89);
+    ctx.textAlign = 'left';
+  }
+}
+
+// The MARKET DAY banner across the top of the garden, so the day's deal
+// is the first thing the eye finds — gold, centred, under the top bar.
+function drawMarketBanner(ctx, state, time) {
+  if (!isMarketDay(state.day) || !state.started || state.over) return;
+  const text = '★ MARKET DAY ★  Sell your harvest at the stall for 1.5×!';
+  ctx.font = font(17, 700);
+  const w = ctx.measureText(text).width + 36;
+  const x = (VIEW_W - w) / 2;
+  const y = 58;
+  const glow = 0.85 + 0.15 * Math.sin(time * 0.004);
+  ctx.globalAlpha = glow;
+  ctx.fillStyle = V7.sun;
+  roundRect(ctx, x, y, w, 30, 15);
+  ctx.fill();
+  ctx.strokeStyle = alpha(V7.ink, 0.55);
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = V7.ink;
+  ctx.textAlign = 'center';
+  ctx.fillText(text, VIEW_W / 2, y + 21);
+  ctx.textAlign = 'left';
+  ctx.globalAlpha = 1;
+}
+
 // ---- interface ---------------------------------------------------------------
 
 function drawTopBar(ctx, state, time) {
@@ -1711,7 +1873,11 @@ function drawTopBar(ctx, state, time) {
   ctx.textAlign = 'center';
   ctx.fillStyle = V7.ink;
   ctx.font = font(22, 700);
-  const label = state.over ? 'Season complete!' : `Day ${state.day} · ${seasonName(state.day)}`;
+  // On a market day the day label says so too — the stall is the day's
+  // business, and the top bar is where the eye lands first.
+  const label = state.over ? 'Season complete!'
+    : isMarketDay(state.day) ? `Day ${state.day} · ${seasonName(state.day)} ★ MARKET DAY`
+    : `Day ${state.day} · ${seasonName(state.day)}`;
   ctx.fillText(label, VIEW_W / 2, 32);
   if (state.rain && !state.over) {
     ctx.textAlign = 'left';
@@ -1782,16 +1948,30 @@ function drawToolbar(ctx, state) {
     ctx.font = font(10, 700);
     ctx.fillStyle = alpha(V7.ink, 0.6);
     ctx.fillText(tool.key, x + 44, y + 14);
+    // A golden can stars its own button, so the upgrade shows on the tool.
+    if (tool.id === 'water' && state.gardener.canUpgraded) {
+      ctx.fillStyle = V7.sun;
+      ctx.font = font(13, 700);
+      ctx.fillText('★', x + 9, y + 15);
+    }
   });
-  // The can's water, under the watering-can button.
+  // The can's water, under the watering-can button. A golden can reads
+  // gold: a gilded panel with a star, so the upgrade is visible here
+  // at a glance — and bigger than the plain tin's quiet cream.
   const canY = y0 + 2 * 62 + 56;
+  const golden = state.gardener.canUpgraded;
   panelShadow(ctx, x, canY, 52, 30, 8);
-  ctx.fillStyle = alpha(V7.cream, 0.94);
+  ctx.fillStyle = golden ? V7.sun : alpha(V7.cream, 0.94);
   roundRect(ctx, x, canY, 52, 30, 8);
   ctx.fill();
-  ctx.fillStyle = V7.pond;
-  ctx.font = font(15, 700);
-  ctx.fillText(`💧 ${state.gardener.can}/${CAN_CAPACITY}`, x + 26, canY + 21);
+  if (golden) {
+    ctx.strokeStyle = alpha(V7.ink, 0.55);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  ctx.fillStyle = golden ? V7.ink : V7.pond;
+  ctx.font = font(golden ? 14 : 15, 700);
+  ctx.fillText(golden ? `✦${state.gardener.can}/${canCapacityOf(state.gardener)}` : `💧 ${state.gardener.can}/${canCapacityOf(state.gardener)}`, x + 26, canY + 21);
 }
 
 function toolIcon(id) {
@@ -1883,12 +2063,27 @@ function drawBottomBar(ctx, state, time) {
       const dx = sx + 10 + d * 17;
       const done = day < state.day;
       const today = day === state.day;
-      ctx.fillStyle = done ? V7.deepLeaf : mix(V7.cream, V7.soil, 0.3);
+      // Market days wear gold on the calendar, so the stall days are
+      // visible before the season even starts.
+      ctx.fillStyle = isMarketDay(day) ? V7.sun : done ? V7.deepLeaf : mix(V7.cream, V7.soil, 0.3);
       ctx.beginPath(); ctx.arc(dx, y + 46, today ? 7 : 6, 0, Math.PI * 2); ctx.fill();
+      if (isMarketDay(day)) {
+        ctx.strokeStyle = alpha(V7.ink, 0.6);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(dx, y + 46, 6, 0, Math.PI * 2); ctx.stroke();
+      }
       if (today) {
         ctx.strokeStyle = V7.sun;
         ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(dx, y + 46, 9, 0, Math.PI * 2); ctx.stroke();
+      }
+      // A little bug marks the morning the aphids first arrive, so the
+      // warning has somewhere to point.
+      if (day === firstAphidDay()) {
+        ctx.font = font(11, 700);
+        ctx.textAlign = 'center';
+        ctx.fillText('🐛', dx, y + 50);
+        ctx.textAlign = 'left';
       }
     }
   });
@@ -1901,28 +2096,38 @@ function drawBottomBar(ctx, state, time) {
   ctx.textAlign = 'left';
 }
 
-// A hint pill above the bottom bar while the seed pouch is open: the
-// selected crop's companion, so the pairing is learned where seeds are
-// chosen, not only from the title screen.
+// Hint pills above the bottom bar: while the seed pouch is open, the
+// fertilizer deal and the chosen crop's companion; while the can is in
+// hand, the golden-can deal. The prices live where the choice is made.
 function drawCompanionHint(ctx, state) {
-  if (state.gardener.tool !== 'seeds') return;
-  const friend = companionOf(state.gardener.seedId);
-  if (!friend) return;
-  const crop = cropById(state.gardener.seedId);
-  const text = `♥ ${crop.name} grows faster beside ${cropById(friend).name} — plant them side by side`;
-  ctx.font = font(14, 700);
-  const w = ctx.measureText(text).width + 28;
-  panelShadow(ctx, (VIEW_W - w) / 2, 616, w, 28, 14);
-  ctx.fillStyle = alpha(V7.cream, 0.95);
-  roundRect(ctx, (VIEW_W - w) / 2, 616, w, 28, 14);
-  ctx.fill();
-  ctx.strokeStyle = V7.red;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.fillStyle = shade(V7.red, 0.85);
-  ctx.textAlign = 'center';
-  ctx.fillText(text, VIEW_W / 2, 635);
-  ctx.textAlign = 'left';
+  const tool = state.gardener.tool;
+  const pill = (text, y, accent) => {
+    ctx.font = font(14, 700);
+    const w = ctx.measureText(text).width + 28;
+    panelShadow(ctx, (VIEW_W - w) / 2, y, w, 28, 14);
+    ctx.fillStyle = alpha(V7.cream, 0.95);
+    roundRect(ctx, (VIEW_W - w) / 2, y, w, 28, 14);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = shade(accent, 0.85);
+    ctx.textAlign = 'center';
+    ctx.fillText(text, VIEW_W / 2, y + 19);
+    ctx.textAlign = 'left';
+  };
+  if (tool === 'seeds') {
+    pill(`✦ F — fertilizer ${FERTILIZER_COST}🪙: +2 growth now, once a day per bed`, 584, V7.sun);
+    const friend = companionOf(state.gardener.seedId);
+    if (friend) {
+      const crop = cropById(state.gardener.seedId);
+      pill(`♥ ${crop.name} grows faster beside ${cropById(friend).name} — plant them side by side`, 616, V7.red);
+    }
+    return;
+  }
+  if (tool === 'water' && !state.gardener.canUpgraded) {
+    pill(`G — golden can ${CAN_UPGRADE_COST}🪙: 12 pours instead of 8, this season only`, 616, V7.sun);
+  }
 }
 
 const SEASONS = ['Spring', 'Summer', 'Autumn'];
@@ -2016,8 +2221,8 @@ function drawTitle(ctx, state, time) {
   ctx.fillStyle = V7.ink;
   ctx.font = font(16, 500);
   const lines = [
-    `Goal: earn ${SEASON_GOAL_COINS} coins in 15 days — Spring, Summer, Autumn`,
-    'Click a bed to walk there and use your tool · 1–5 switch tools',
+    `Goal: earn ${SEASON_GOAL_COINS} coins in 15 days — market days 5, 10, 15 pay 1.5×`,
+    'Click a bed to walk there and use your tool · 1–5 switch tools · F fertilize · G golden can',
     'Star crop pays double: Spring lettuce · Summer tomato · Autumn pumpkin',
     'Friends grow faster side by side: Radish ♥ Lettuce · Sunflower ♥ Tomato',
     'Rain waters every bed for free · sunflowers call bees that help neighbours',
