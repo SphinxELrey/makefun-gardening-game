@@ -786,12 +786,12 @@ function drawPond(ctx, state, time) {
   ctx.globalAlpha = 1;
   // Sign.
   ctx.fillStyle = V7.wood;
-  roundRect(ctx, POND.x - 42, POND.y + POND.r * 0.78 + 12, 84, 24, 6);
+  roundRect(ctx, POND.x - 48, POND.y + POND.r * 0.78 + 12, 96, 26, 6);
   ctx.fill();
   ctx.fillStyle = V7.cream;
-  ctx.font = font(12, 700);
+  ctx.font = font(14, 700);
   ctx.textAlign = 'center';
-  ctx.fillText('POND · refill', POND.x, POND.y + POND.r * 0.78 + 28);
+  ctx.fillText('POND · refill', POND.x, POND.y + POND.r * 0.78 + 29);
   // When the can is empty the pond calls for attention: a slow gold
   // pulse around the water and a droplet overhead, so the player sees
   // where the refill is instead of guessing.
@@ -957,12 +957,50 @@ function drawPlots(ctx, state, time) {
     if (plot.weed) drawWeed(ctx, c.x, c.y, time);
     if (plot.crop) drawCrop(ctx, plot, c.x, c.y, time);
     if (plot.pest) drawPest(ctx, c.x, c.y - 8, time);
-    // A red heart marks a bed whose crop grows faster beside its friend.
+    if (plot.crop) {
+      const stage = stageOf(plot);
+      // A growth meter in the gap under the bed: four notches, filled to
+      // the stage, so the growth stages read even in a thumbnail.
+      const mw = 40;
+      const mx = c.x - mw / 2;
+      const my = y + PLOT_H + 5;
+      ctx.fillStyle = alpha(V7.ink, 0.5);
+      roundRect(ctx, mx, my, mw, 5, 2.5);
+      ctx.fill();
+      ctx.fillStyle = V7.sun;
+      roundRect(ctx, mx, my, (mw * (stage + 1)) / 4, 5, 2.5);
+      ctx.fill();
+      if (stage === 3) {
+        // A ripe bed wears a gold ring: ready to pick, at a glance.
+        ctx.strokeStyle = V7.sun;
+        ctx.lineWidth = 3;
+        roundRect(ctx, x, y, PLOT_W, PLOT_H, 10);
+        ctx.stroke();
+      }
+      if (isStarCrop(plot.crop.id, state.day)) {
+        // The season's star crop wears a gold star on its bed.
+        ctx.fillStyle = V7.sun;
+        ctx.beginPath(); ctx.arc(x + PLOT_W - 14, y + 14, 10, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = alpha(V7.ink, 0.6);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = V7.ink;
+        ctx.font = font(13, 700);
+        ctx.textAlign = 'center';
+        ctx.fillText('★', x + PLOT_W - 14, y + 19);
+        ctx.textAlign = 'left';
+      }
+    }
+    // A pink pill with a heart marks a bed whose crop grows faster
+    // beside its friend — the companion pair, visible in the thumbnail.
     if (plot.crop && hasCompanion(state, i)) {
-      ctx.fillStyle = V7.red;
-      ctx.font = font(14, 700);
+      ctx.fillStyle = alpha(V7.red, 0.9);
+      roundRect(ctx, x + 6, y + 6, 26, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = V7.cream;
+      ctx.font = font(15, 700);
       ctx.textAlign = 'center';
-      ctx.fillText('♥', x + PLOT_W - 12, y + 16);
+      ctx.fillText('♥', x + 19, y + 20);
       ctx.textAlign = 'left';
     }
   });
@@ -1419,22 +1457,28 @@ function drawPopups(ctx, state) {
 
 // ---- creatures ---------------------------------------------------------------
 
-// One bee, drawn at a point: body, stripes and a wing.
+// One bee, drawn at a point: body, stripes and a wing. Bees are the
+// garden's helpers, so they are drawn big enough to spot in a thumbnail.
 function drawBee(ctx, bx, by) {
   ctx.fillStyle = V7.sun;
-  ctx.beginPath(); ctx.ellipse(bx, by, 6, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(bx, by, 9, 6.5, 0, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = V7.ink;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(bx - 1, by - 4); ctx.lineTo(bx - 1, by + 4); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(bx + 2, by - 4); ctx.lineTo(bx + 2, by + 4); ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(bx - 2, by - 6); ctx.lineTo(bx - 2, by + 6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(bx + 3, by - 6); ctx.lineTo(bx + 3, by + 6); ctx.stroke();
   ctx.fillStyle = alpha(V7.cream, 0.85);
-  ctx.beginPath(); ctx.ellipse(bx - 1, by - 7, 4, 2.5, -0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(bx - 2, by - 10, 6, 3.5, -0.5, 0, Math.PI * 2); ctx.fill();
 }
 
 function drawBees(ctx, state, time) {
-  // Bees the day-end boost sent out, orbiting the crop they help.
+  // Bees the day-end boost sent out, orbiting the crop they help. A gold
+  // ring around the boosted bed says which crop the bee is helping.
   for (const bee of state.bees) {
     const target = plotCenter(bee.to % COLS, Math.floor(bee.to / COLS));
+    ctx.strokeStyle = alpha(V7.sun, 0.85);
+    ctx.lineWidth = 2.5;
+    roundRect(ctx, target.x - PLOT_W / 2 - 3, target.y - PLOT_H / 2 - 3, PLOT_W + 6, PLOT_H + 6, 12);
+    ctx.stroke();
     const angle = time * 0.002 + bee.from;
     drawBee(ctx, target.x + Math.cos(angle) * 34, target.y - 30 + Math.sin(angle * 1.7) * 10);
   }
@@ -1484,6 +1528,15 @@ function drawGardener(ctx, state, time) {
   const dir = state.facing || 1;
   const x = g.x;
   const y = g.y + bob * 0.4;
+
+  // In a staged shot the gardener is the proof of the watering can, so
+  // a soft gold glow behind them makes the eye find them at once.
+  if (state.shot) {
+    ctx.fillStyle = alpha(V7.sun, 0.10);
+    ctx.beginPath(); ctx.ellipse(x, y - 8, 46, 40, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = alpha(V7.sun, 0.12);
+    ctx.beginPath(); ctx.ellipse(x, y - 8, 34, 30, 0, 0, Math.PI * 2); ctx.fill();
+  }
 
   // Shadow: a soft double ellipse, so the gardener sits on the ground.
   ctx.fillStyle = alpha(V7.ink, 0.10);
@@ -1540,16 +1593,17 @@ function drawGardener(ctx, state, time) {
   const hx = x + dir * 14;
   const hy = y - 2;
   if (g.tool === 'water') {
+    // The can is the proof of watering: big, blue, dripping.
     ctx.fillStyle = V7.pond;
-    roundRect(ctx, hx - 2, hy - 8, 16, 12, 3);
+    roundRect(ctx, hx - 2, hy - 10, 21, 15, 4);
     ctx.fill();
     ctx.fillStyle = shade(V7.pond, 0.75);
-    ctx.fillRect(hx + 12, hy - 5, 8, 3);
-    ctx.beginPath(); ctx.arc(hx - 4, hy - 8, 4, Math.PI, 0); ctx.fill();
+    ctx.fillRect(hx + 17, hy - 6, 10, 4);
+    ctx.beginPath(); ctx.arc(hx - 4, hy - 10, 5, Math.PI, 0); ctx.fill();
     ctx.fillStyle = V7.pond;
     for (let d = 0; d < 3; d++) {
       const dy = ((time * 0.05 + d * 9) % 26);
-      ctx.beginPath(); ctx.arc(hx + 22, hy + 2 + dy, 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx + 29, hy + 4 + dy, 2.4, 0, Math.PI * 2); ctx.fill();
     }
   } else if (g.tool === 'hoe') {
     ctx.strokeStyle = V7.wood;
@@ -1594,18 +1648,18 @@ function drawTopBar(ctx, state, time) {
 
   ctx.textAlign = 'left';
   ctx.fillStyle = V7.ink;
-  ctx.font = font(20, 700);
-  ctx.fillText('🪙 ' + state.coins, 24, 38);
-  ctx.font = font(16, 500);
-  ctx.fillStyle = alpha(V7.ink, 0.6);
-  ctx.fillText('Score ' + scoreOf(state), 150, 37);
+  ctx.font = font(24, 700);
+  ctx.fillText('🪙 ' + state.coins, 24, 40);
+  ctx.font = font(18, 700);
+  ctx.fillStyle = alpha(V7.ink, 0.75);
+  ctx.fillText('Score ' + scoreOf(state), 168, 39);
 
   // Day and season, centred — with a rain badge on rainy days.
   ctx.textAlign = 'center';
   ctx.fillStyle = V7.ink;
-  ctx.font = font(19, 700);
+  ctx.font = font(22, 700);
   const label = state.over ? 'Season complete!' : `Day ${state.day} · ${seasonName(state.day)}`;
-  ctx.fillText(label, VIEW_W / 2, 30);
+  ctx.fillText(label, VIEW_W / 2, 32);
   if (state.rain && !state.over) {
     ctx.textAlign = 'left';
     ctx.fillStyle = shade(V7.pond, 0.7);
@@ -1616,8 +1670,8 @@ function drawTopBar(ctx, state, time) {
   // Day timer: the sun arc drains as the day runs out. At dusk the bar
   // pulses red-orange so the end of the day is impossible to miss.
   const frac = Math.max(0, Math.min(1, state.dayTimeLeft / DAY_SECONDS));
-  ctx.fillStyle = mix(V7.cream, V7.soil, 0.35);
-  roundRect(ctx, VIEW_W / 2 - 130, 38, 260, 7, 4);
+  ctx.fillStyle = mix(V7.cream, V7.soil, 0.5);
+  roundRect(ctx, VIEW_W / 2 - 130, 37, 260, 9, 4.5);
   ctx.fill();
   if (state.dusk && !state.over) {
     const pulse = 0.55 + 0.35 * Math.sin(time * 0.012);
@@ -1625,7 +1679,7 @@ function drawTopBar(ctx, state, time) {
   } else {
     ctx.fillStyle = V7.sun;
   }
-  roundRect(ctx, VIEW_W / 2 - 130, 38, 260 * frac, 7, 4);
+  roundRect(ctx, VIEW_W / 2 - 130, 37, 260 * frac, 9, 4.5);
   ctx.fill();
   if (state.dusk && !state.over) {
     ctx.fillStyle = alpha(V7.red, 0.65 + 0.35 * Math.sin(time * 0.012));
@@ -1634,11 +1688,6 @@ function drawTopBar(ctx, state, time) {
     ctx.fillText('🌇 dusk — day ends soon', VIEW_W / 2 + 142, 32);
     ctx.textAlign = 'center';
   }
-
-  ctx.textAlign = 'right';
-  ctx.font = font(14, 500);
-  ctx.fillStyle = alpha(V7.ink, 0.6);
-  ctx.fillText('M mute · P pause · N sleep', VIEW_W - 24, 37);
 }
 
 function drawToolbar(ctx, state) {
@@ -1669,8 +1718,8 @@ function drawToolbar(ctx, state) {
   roundRect(ctx, x, canY, 52, 30, 8);
   ctx.fill();
   ctx.fillStyle = V7.pond;
-  ctx.font = font(13, 700);
-  ctx.fillText(`💧 ${state.gardener.can}/${CAN_CAPACITY}`, x + 26, canY + 20);
+  ctx.font = font(15, 700);
+  ctx.fillText(`💧 ${state.gardener.can}/${CAN_CAPACITY}`, x + 26, canY + 21);
 }
 
 function toolIcon(id) {
@@ -1680,7 +1729,7 @@ function toolIcon(id) {
 function drawBottomBar(ctx, state, time) {
   const y = 652;
   panelShadow(ctx, 8, y, VIEW_W - 16, 60, 12);
-  ctx.fillStyle = alpha(V7.cream, 0.94);
+  ctx.fillStyle = alpha(V7.cream, 0.97);
   roundRect(ctx, 8, y, VIEW_W - 16, 60, 12);
   ctx.fill();
   panelSheen(ctx, 8, y, VIEW_W - 16);
@@ -1690,7 +1739,7 @@ function drawBottomBar(ctx, state, time) {
 
   // Seed pouch: every crop, its count, and what one more seed costs.
   ctx.textAlign = 'left';
-  ctx.font = font(12, 700);
+  ctx.font = font(13, 700);
   ctx.fillStyle = alpha(V7.ink, 0.6);
   ctx.fillText('SEED POUCH', 24, y + 16);
   CROPS.forEach((crop, i) => {
@@ -1704,43 +1753,43 @@ function drawBottomBar(ctx, state, time) {
     ctx.lineWidth = selected ? 2 : 1;
     ctx.stroke();
     ctx.fillStyle = CROP_LOOK[crop.id].fruit;
-    ctx.beginPath(); ctx.arc(sx + 14, y + 38, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(sx + 14, y + 38, 8, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = V7.ink;
-    ctx.font = font(12, 700);
-    ctx.fillText(`×${owned}`, sx + 26, y + 42);
+    ctx.font = font(14, 700);
+    ctx.fillText(`×${owned}`, sx + 26, y + 43);
     ctx.fillStyle = alpha(V7.ink, 0.6);
-    ctx.font = font(10, 500);
-    ctx.fillText(`🪙${crop.seedCost}`, sx + 52, y + 42);
+    ctx.font = font(11, 500);
+    ctx.fillText(`🪙${crop.seedCost}`, sx + 52, y + 43);
     if (isStarCrop(crop.id, state.day)) {
       ctx.fillStyle = V7.sun;
-      ctx.font = font(11, 700);
-      ctx.fillText('★', sx + 72, y + 34);
+      ctx.font = font(13, 700);
+      ctx.fillText('★', sx + 72, y + 35);
     }
   });
 
   // Harvest basket: what the season has paid for so far.
   const bx = 600;
-  ctx.font = font(12, 700);
+  ctx.font = font(13, 700);
   ctx.fillStyle = alpha(V7.ink, 0.6);
   ctx.fillText('HARVEST', bx, y + 16);
   const harvested = CROPS.filter((c) => (state.basket[c.id] || 0) > 0);
   if (harvested.length === 0) {
-    ctx.font = font(12, 500);
+    ctx.font = font(13, 500);
     ctx.fillStyle = alpha(V7.ink, 0.6);
     ctx.fillText('nothing yet — ripe crops glow gold', bx, y + 40);
   } else {
     harvested.forEach((crop, i) => {
       ctx.fillStyle = CROP_LOOK[crop.id].fruit;
-      ctx.beginPath(); ctx.arc(bx + i * 52 + 8, y + 38, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(bx + i * 52 + 8, y + 38, 9, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = V7.ink;
-      ctx.font = font(13, 700);
-      ctx.fillText(`×${state.basket[crop.id]}`, bx + i * 52 + 20, y + 42);
+      ctx.font = font(15, 700);
+      ctx.fillText(`×${state.basket[crop.id]}`, bx + i * 52 + 20, y + 43);
     });
   }
 
   // The season calendar: three seasons, five days each, today ringed.
   const cx = 950;
-  ctx.font = font(12, 700);
+  ctx.font = font(13, 700);
   ctx.fillStyle = alpha(V7.ink, 0.6);
   ctx.fillText('SEASON CALENDAR', cx, y + 16);
   SEASONS.forEach((name, s) => {
@@ -1749,7 +1798,7 @@ function drawBottomBar(ctx, state, time) {
     ctx.fillStyle = active ? mix(V7.sun, V7.cream, 0.55) : 'transparent';
     roundRect(ctx, sx - 4, y + 22, 98, 32, 8);
     ctx.fill();
-    ctx.font = font(11, 700);
+    ctx.font = font(13, 700);
     ctx.fillStyle = active ? V7.ink : alpha(V7.ink, 0.6);
     ctx.fillText(name, sx + 6, y + 34);
     if (active) {
@@ -1763,18 +1812,18 @@ function drawBottomBar(ctx, state, time) {
       const done = day < state.day;
       const today = day === state.day;
       ctx.fillStyle = done ? V7.deepLeaf : mix(V7.cream, V7.soil, 0.3);
-      ctx.beginPath(); ctx.arc(dx, y + 46, today ? 6 : 5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(dx, y + 46, today ? 7 : 6, 0, Math.PI * 2); ctx.fill();
       if (today) {
         ctx.strokeStyle = V7.sun;
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(dx, y + 46, 8, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(dx, y + 46, 9, 0, Math.PI * 2); ctx.stroke();
       }
     }
   });
   // The season's star crop, named so the choice is visible.
   const star = cropById(starCropOf(state.day));
   ctx.fillStyle = V7.sun;
-  ctx.font = font(12, 700);
+  ctx.font = font(14, 700);
   ctx.textAlign = 'right';
   ctx.fillText(`★ ${star.name} pays double`, VIEW_W - 24, y + 16);
   ctx.textAlign = 'left';

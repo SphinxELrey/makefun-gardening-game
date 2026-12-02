@@ -267,11 +267,11 @@ export function drawPondPhoto(ctx, cx, cy, rx, ry) {
   return true;
 }
 
-// The gardener: one frame of the photo figure, 58px tall, feet at feetY.
+// The gardener: one frame of the photo figure, 72px tall, feet at feetY.
 export function drawGardenerPhoto(ctx, frame, cx, feetY) {
   if (!ready || !gardenerCanvas) return false;
   const f = GARDENER_FRAMES[Math.max(0, Math.min(2, frame))];
-  const h = 58;
+  const h = 72;
   const w = (h * f.w) / f.h;
   ctx.drawImage(gardenerCanvas, f.x, f.y, f.w, f.h, cx - w / 2, feetY - h, w, h);
   return true;

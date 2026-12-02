@@ -69,7 +69,9 @@ export const SHOTS = {
     plantAt(state, 22, 'pumpkin', 4);
     plantAt(state, 23, 'radish', 1);
     state.plots[5].weed = true;
-    placeGardener(state, 560, 600);
+    // The gardener stands mid-path at the bottom, can in hand, haloed —
+    // the proof of watering, dead centre of the cover.
+    placeGardener(state, 640, 595);
     state.dayTimeLeft = 52;
   },
 
@@ -107,10 +109,10 @@ export const SHOTS = {
     plantAt(state, 23, 'radish', 1);
     state.bees = [{ from: 1, to: 0 }, { from: 6, to: 7 }, { from: 13, to: 12 }, { from: 22, to: 21 }];
     state.plots[17].weed = true;
-    // A rainy summer day: the beds are soaked for free and the rain shows.
-    state.rain = true;
-    state.plots.forEach((p) => { if (p.tilled) p.moisture = 2; });
-    placeGardener(state, 700, 590);
+    // A clear summer day: no rain streaks over the picture, so the bees
+    // and the sunflowers read cleanly in the thumbnail. Rain still
+    // happens in the game itself, just not in this shot.
+    placeGardener(state, 640, 595);
     state.dayTimeLeft = 40;
   },
 
@@ -148,7 +150,7 @@ export const SHOTS = {
     plantAt(state, 23, 'pumpkin', 4);
     state.plots[3].pest = true;
     state.plots[16].weed = true;
-    placeGardener(state, 620, 600);
+    placeGardener(state, 640, 595);
     state.dayTimeLeft = 28;
   },
 
@@ -162,7 +164,7 @@ export const SHOTS = {
     state.harvests = 26;
     state.stats = { planted: 34, watered: 41, weedsPulled: 9, pestsShooed: 6 };
     state.basket = { radish: 7, lettuce: 5, tomato: 6, strawberry: 4, sunflower: 2, pumpkin: 2 };
-    placeGardener(state, 620, 600);
+    placeGardener(state, 640, 595);
   },
 };
 
