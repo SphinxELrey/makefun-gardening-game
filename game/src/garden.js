@@ -11,6 +11,8 @@ import {
   CROPS, STAR_CROP, COMPANIONS, RAIN_CHANCE, START_COINS, START_SEEDS, MOISTURE_MAX, CAN_CAPACITY,
   DAYS_PER_SEASON, TOTAL_DAYS, PEST_FIRST_DAY, PESTS_PER_DAY, WEEDS_PER_DAY,
   SPAWN, POND, POND_REFILL_RADIUS, SEASON_GOAL_COINS, WILT_AFTER_DRY_DAYS, WILT_VALUE_RATE,
+  MARKET_DAYS, MARKET_RATE, MARKET, FERTILIZER_COST, FERTILIZER_POINTS,
+  CAN_UPGRADE_COST, CAN_UPGRADED_CAPACITY, COMPOST_POINTS,
 } from './config.js';
 
 export const cropById = (id) => CROPS.find((c) => c.id === id);
@@ -81,6 +83,34 @@ export function sellPrice(cropId, day, wilted = false) {
   return wilted ? Math.max(1, Math.floor(priced * WILT_VALUE_RATE)) : priced;
 }
 
+// Market day: the stall opens on days 5, 10 and 15, the last day of
+// each season — a good moment to cash a basket in.
+export function isMarketDay(day) {
+  return MARKET_DAYS.includes(day);
+}
+
+// The day aphids first show up in the morning: pests are sown at a day
+// end, and the first day end that sows any is PEST_FIRST_DAY plus the
+// first non-zero entry of PESTS_PER_DAY — the morning after that.
+export function firstAphidDay() {
+  for (let k = 0; k < PESTS_PER_DAY.length; k++) {
+    if (PESTS_PER_DAY[k] > 0) return PEST_FIRST_DAY + k + 1;
+  }
+  return PEST_FIRST_DAY + PESTS_PER_DAY.length;
+}
+
+// True on the evening before the first aphid morning — the one dusk
+// the warning is for, so it fires once and never nags again.
+export function aphidsTomorrow(state) {
+  return state.day === firstAphidDay() - 1 && !state.aphidWarningShown;
+}
+
+// The can's real capacity: a golden can holds more, a plain can holds
+// eight. Old saves have no canCapacity field, so they read as plain.
+export function canCapacityOf(gardener) {
+  return gardener.canCapacity || CAN_CAPACITY;
+}
+
 // The season goal, met when the coins earned this run reach the target.
 export function goalMet(state) {
   return state.coinsEarned >= SEASON_GOAL_COINS;
@@ -93,7 +123,7 @@ export function scoreOf(state) {
 export function createGarden(seed) {
   const plots = [];
   for (let i = 0; i < COLS * ROWS; i++) {
-    plots.push({ tilled: false, moisture: 0, weed: false, pest: false, crop: null, wilted: false, dryStreak: 0 });
+    plots.push({ tilled: false, moisture: 0, weed: false, pest: false, crop: null, wilted: false, dryStreak: 0, fertilized: false });
   }
   return {
     seed,
@@ -109,10 +139,11 @@ export function createGarden(seed) {
     rain: false,
     dayEarnedStart: 0,
     dayHarvestsStart: 0,
-    gardener: { x: SPAWN.x, y: SPAWN.y, tool: 'water', seedId: 'radish', can: CAN_CAPACITY },
+    gardener: { x: SPAWN.x, y: SPAWN.y, tool: 'water', seedId: 'radish', can: CAN_CAPACITY, canCapacity: CAN_CAPACITY, canUpgraded: false, upgradedSeason: -1 },
     toast: null,
     dusk: false,
     duskToastShown: false,
+    aphidWarningShown: false,
     over: false,
     paused: false,
     started: false,
@@ -134,9 +165,18 @@ export function useToolOn(state, index) {
   if (!plot) return 'noop';
 
   // Weeds and pests answer to any tool: pulling and shooing stay forgiving.
+  // A pulled weed becomes compost on the spot: it feeds the nearest bed
+  // that is still growing one point at once, and says so over that bed.
   if (plot.weed) {
     plot.weed = false;
     state.stats.weedsPulled++;
+    const fed = compostNearest(state, index);
+    if (fed !== null) {
+      const target = state.plots[fed];
+      const c = plotCenter(fed % COLS, Math.floor(fed / COLS));
+      state.popups.push({ x: c.x, y: c.y - 30, text: `+${COMPOST_POINTS} 🌱 ${cropById(target.crop.id).name}`, at: Date.now() });
+      return 'compost';
+    }
     return 'weed';
   }
   if (plot.pest) {
@@ -217,8 +257,9 @@ export function useToolOn(state, index) {
 
 export function refillCan(state) {
   const g = state.gardener;
-  if (g.can >= CAN_CAPACITY) { say(state, 'The can is already full'); return 'noop'; }
-  g.can = CAN_CAPACITY;
+  const cap = canCapacityOf(g);
+  if (g.can >= cap) { say(state, 'The can is already full'); return 'noop'; }
+  g.can = cap;
   return 'refill';
 }
 
@@ -228,6 +269,94 @@ export function refillCan(state) {
 export function nearPond(state) {
   const g = state.gardener;
   return Math.hypot(g.x - POND.x, g.y - POND.y) <= POND_REFILL_RADIUS;
+}
+
+// Close enough to the market stall to sell: a generous arm's reach, so
+// standing anywhere beside the stall counts.
+export function nearMarket(state) {
+  const g = state.gardener;
+  return Math.hypot(g.x - MARKET.x, g.y - MARKET.y) <= 130;
+}
+
+// What the harvest basket is worth at the market stall today: every
+// crop at one and a half times its usual price, star doubling included.
+export function marketBasketValue(state) {
+  let total = 0;
+  for (const [cropId, count] of Object.entries(state.basket)) {
+    total += Math.floor(sellPrice(cropId, state.day) * MARKET_RATE) * count;
+  }
+  return total;
+}
+
+// Sell the whole basket at the market stall. Only on a market day, only
+// beside the stall, and only with something to sell — the basket empties
+// and the coins land at once.
+export function sellBasketAtMarket(state) {
+  if (!isMarketDay(state.day)) return 'noop';
+  if (!nearMarket(state)) { say(state, 'Walk up to the market stall to sell'); return 'noop'; }
+  const value = marketBasketValue(state);
+  if (value <= 0) { say(state, 'Nothing to sell — harvest some crops first!'); return 'noop'; }
+  state.coins += value;
+  state.coinsEarned += value;
+  state.basket = {};
+  state.popups.push({ x: MARKET.x, y: MARKET.y - 90, text: `+${value} 🪙 MARKET!`, at: Date.now() });
+  say(state, `Market day! Sold the harvest for ${value} coins`);
+  return 'market';
+}
+
+// Fertilizer on the bed at the gardener's feet: two growth points at
+// once, for 15 coins, once per bed per day. A wilted bed needs water
+// first, and a ripe bed needs nothing — both say so instead of charging.
+export function fertilizeAt(state, index) {
+  const plot = state.plots[index];
+  if (!plot || !plot.crop) { say(state, 'Fertilizer needs a planted bed'); return 'noop'; }
+  if (plot.wilted) { say(state, 'Water this wilted bed first!'); return 'noop'; }
+  if (isMature(plot)) { say(state, 'Already ripe — no need for fertilizer'); return 'noop'; }
+  if (plot.fertilized) { say(state, 'Already fertilized today'); return 'noop'; }
+  if (state.coins < FERTILIZER_COST) { say(state, `Not enough coins — fertilizer costs ${FERTILIZER_COST}`); return 'noop'; }
+  state.coins -= FERTILIZER_COST;
+  plot.crop.points += FERTILIZER_POINTS;
+  plot.fertilized = true;
+  const c = plotCenter(index % COLS, Math.floor(index / COLS));
+  state.popups.push({ x: c.x, y: c.y - 30, text: `+${FERTILIZER_POINTS} growth! ✨`, at: Date.now() });
+  return 'fertilize';
+}
+
+// The golden can: 40 coins for twelve pours instead of eight, filled up
+// on the spot, golden until the season turns.
+export function upgradeCan(state) {
+  const g = state.gardener;
+  if (g.canUpgraded) { say(state, 'The can is already golden this season'); return 'noop'; }
+  if (state.coins < CAN_UPGRADE_COST) { say(state, `Not enough coins — a golden can costs ${CAN_UPGRADE_COST}`); return 'noop'; }
+  state.coins -= CAN_UPGRADE_COST;
+  g.canUpgraded = true;
+  g.canCapacity = CAN_UPGRADED_CAPACITY;
+  g.can = CAN_UPGRADED_CAPACITY;
+  g.upgradedSeason = seasonOf(state.day);
+  state.popups.push({ x: g.x, y: g.y - 40, text: '✦ Golden can! 12 pours ✦', at: Date.now() });
+  say(state, 'Golden can! 12 pours until the season turns');
+  return 'upgrade';
+}
+
+// Compost's target: the nearest bed that is still growing — ripe beds
+// need nothing and wilted beds need water, so both are skipped. When
+// every bed is ripe, wilted or empty, the weed feeds nothing.
+function compostNearest(state, fromIndex) {
+  const fromCol = fromIndex % COLS;
+  const fromRow = Math.floor(fromIndex / COLS);
+  let best = null;
+  let bestDist = Infinity;
+  state.plots.forEach((plot, i) => {
+    if (i === fromIndex || !plot.crop || plot.wilted || isMature(plot)) return;
+    const d = Math.abs((i % COLS) - fromCol) + Math.abs(Math.floor(i / COLS) - fromRow);
+    if (d < bestDist) {
+      bestDist = d;
+      best = i;
+    }
+  });
+  if (best === null) return null;
+  state.plots[best].crop.points += COMPOST_POINTS;
+  return best;
 }
 
 // ---- the day ---------------------------------------------------------------
@@ -321,6 +450,16 @@ export function endDay(state, rng) {
   }
 
   state.day += 1;
+  // A new day, a fresh dose: every bed can take fertilizer again.
+  state.plots.forEach((plot) => { plot.fertilized = false; });
+  // The golden can only lasts its season: when the season turns, the can
+  // goes back to plain tin and eight pours.
+  const g = state.gardener;
+  if (g.canUpgraded && seasonOf(state.day) !== g.upgradedSeason) {
+    g.canUpgraded = false;
+    g.canCapacity = CAN_CAPACITY;
+    g.can = Math.min(g.can, CAN_CAPACITY);
+  }
   if (state.day > TOTAL_DAYS) {
     state.over = true;
     state.rain = false;
