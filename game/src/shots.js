@@ -36,12 +36,15 @@ function placeGardener(state, x, y) {
 
 // The scenes, keyed by the ?shot= query the page reads.
 export const SHOTS = {
-  // Cover: Spring day 2, a garden already full — every bed planted, all
-  // six crops, every growth stage on show at once.
+  // Cover: Spring day 5, MARKET DAY — a garden already full, the stall
+  // open at the right edge, the gardener beside it with a basket to sell.
   day(state) {
     tillAll(state);
-    state.day = 2;
-    setCoinsAndSeeds(state, 34, { radish: 3, lettuce: 2, sunflower: 2, tomato: 1, strawberry: 1, pumpkin: 0 });
+    state.day = 5;
+    setCoinsAndSeeds(state, 48, { radish: 3, lettuce: 2, sunflower: 2, tomato: 1, strawberry: 1, pumpkin: 0 });
+    state.basket = { radish: 3, lettuce: 1, tomato: 1 };
+    state.coinsEarned = 64;
+    state.harvests = 5;
     // All 24 beds planted: seeds, sprouts, bushes and ripe crops side by side.
     plantAt(state, 0, 'radish', 1);
     plantAt(state, 1, 'lettuce', 1);
@@ -69,20 +72,32 @@ export const SHOTS = {
     plantAt(state, 22, 'pumpkin', 4);
     plantAt(state, 23, 'radish', 1);
     state.plots[5].weed = true;
-    // The gardener stands mid-path at the bottom, can in hand, haloed —
-    // the proof of watering, dead centre of the cover.
-    placeGardener(state, 640, 595);
+    // Two beds fed with fertilizer this morning: gold sparkles and a
+    // star on the bed, so the dose reads in the picture.
+    state.plots[2].fertilized = true;
+    state.plots[9].fertilized = true;
+    // One bed left thirsty on purpose: a wilted radish beside healthy
+    // beds, so thirst reads against the green around it.
+    state.plots[14].wilted = true;
+    state.plots[14].dryStreak = 2;
+    state.plots[14].moisture = 0;
+    // Bees out from the tall sunflowers, ringing the beds they help.
+    state.bees = [{ from: 3, to: 2 }, { from: 20, to: 21 }];
+    // The gardener stands beside the market stall, basket full — the
+    // stall's "Press E" hint shows over the counter.
+    placeGardener(state, 1066, 320);
     state.dayTimeLeft = 52;
   },
 
-  // Summer day 7: the garden in full leaf, sunflowers calling bees.
+  // Summer day 10: MARKET DAY again — the garden in full leaf, sunflowers
+  // calling bees, the golden can in hand, the stall open.
   summer(state) {
     tillAll(state);
-    state.day = 7;
+    state.day = 10;
     setCoinsAndSeeds(state, 96, { radish: 2, lettuce: 3, sunflower: 1, tomato: 2, strawberry: 2, pumpkin: 1 });
     state.basket = { radish: 4, lettuce: 2, sunflower: 1, tomato: 2, strawberry: 2, pumpkin: 1 };
-    state.coinsEarned = 88;
-    state.harvests = 9;
+    state.coinsEarned = 148;
+    state.harvests = 12;
     plantAt(state, 0, 'tomato', 3);
     plantAt(state, 1, 'sunflower', 2);
     plantAt(state, 2, 'pumpkin', 3);
@@ -109,10 +124,21 @@ export const SHOTS = {
     plantAt(state, 23, 'radish', 1);
     state.bees = [{ from: 1, to: 0 }, { from: 6, to: 7 }, { from: 13, to: 12 }, { from: 22, to: 21 }];
     state.plots[17].weed = true;
+    // Two fertilized beds, and one wilted radish for the thirst contrast.
+    state.plots[0].fertilized = true;
+    state.plots[9].fertilized = true;
+    state.plots[8].wilted = true;
+    state.plots[8].dryStreak = 2;
+    state.plots[8].moisture = 0;
     // A clear summer day: no rain streaks over the picture, so the bees
     // and the sunflowers read cleanly in the thumbnail. Rain still
     // happens in the game itself, just not in this shot.
-    placeGardener(state, 640, 595);
+    placeGardener(state, 1066, 320);
+    // The golden can, bought this season: twelve pours, gold in the hand
+    // and gold in the toolbar.
+    state.gardener.canUpgraded = true;
+    state.gardener.canCapacity = 12;
+    state.gardener.can = 12;
     state.dayTimeLeft = 40;
   },
 
@@ -159,7 +185,15 @@ export const SHOTS = {
     state.plots[13].wilted = true;
     state.plots[13].dryStreak = 2;
     state.plots[13].moisture = 0;
+    // Two fertilized beds, and a bee out from the tall sunflower.
+    state.plots[1].fertilized = true;
+    state.plots[4].fertilized = true;
+    state.bees = [{ from: 18, to: 17 }];
     placeGardener(state, 640, 595);
+    // Seed pouch open: the fertilizer pill and the lettuce companion
+    // hint show above the bottom bar.
+    state.gardener.tool = 'seeds';
+    state.gardener.seedId = 'lettuce';
     state.dayTimeLeft = 28;
   },
 
