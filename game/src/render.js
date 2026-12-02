@@ -6,8 +6,9 @@
 import {
   VIEW_W, VIEW_H, COLS, ROWS, PLOT_W, PLOT_H, PLOT_GAP_X, PLOT_GAP_Y,
   GARDEN_X, GARDEN_Y, CROPS, TOOLS, POND, DAY_SECONDS, CAN_CAPACITY,
+  SEASON_GOAL_COINS,
 } from './config.js';
-import { cropById, plotCenter, stageOf, isStarCrop, seasonName, scoreOf, seasonOf, starCropOf, companionOf, hasCompanion } from './garden.js';
+import { cropById, plotCenter, stageOf, isStarCrop, seasonName, scoreOf, seasonOf, starCropOf, companionOf, hasCompanion, goalMet } from './garden.js';
 import { makeRng } from './random.js';
 import {
   V7, shade, mix, alpha, CROP_LOOK, TREE_LOOK, SEASON_LOOK,
@@ -875,8 +876,8 @@ function drawPlots(ctx, state, time) {
       ctx.fillStyle = alpha(V7.deepLeaf, 0.22);
       roundRect(ctx, x, y, PLOT_W, PLOT_H, 10);
       ctx.fill();
-      ctx.strokeStyle = alpha(V7.cream, 0.5);
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = alpha(V7.cream, 0.65);
+      ctx.lineWidth = 3;
       ctx.stroke();
       // A few blades poke out of the untilled turf, so it reads as grass.
       ctx.strokeStyle = alpha(V7.deepLeaf, 0.55);
@@ -954,6 +955,14 @@ function drawPlots(ctx, state, time) {
     }
     }
 
+    // A bold bed outline, so every bed reads as a bed even when the
+    // photo soil blurs in a thumbnail. Ripe beds keep their gold ring
+    // on top of this one.
+    ctx.strokeStyle = alpha(V7.ink, 0.55);
+    ctx.lineWidth = 3;
+    roundRect(ctx, x + 1.5, y + 1.5, PLOT_W - 3, PLOT_H - 3, 9);
+    ctx.stroke();
+
     if (plot.weed) drawWeed(ctx, c.x, c.y, time);
     if (plot.crop) drawCrop(ctx, plot, c.x, c.y, time);
     if (plot.pest) drawPest(ctx, c.x, c.y - 8, time);
@@ -967,7 +976,8 @@ function drawPlots(ctx, state, time) {
       ctx.fillStyle = alpha(V7.ink, 0.5);
       roundRect(ctx, mx, my, mw, 5, 2.5);
       ctx.fill();
-      ctx.fillStyle = V7.sun;
+      // A wilted bed's meter turns dry amber instead of gold.
+      ctx.fillStyle = plot.wilted ? '#c9973f' : V7.sun;
       roundRect(ctx, mx, my, (mw * (stage + 1)) / 4, 5, 2.5);
       ctx.fill();
       if (stage === 3) {
@@ -1061,6 +1071,11 @@ function drawPest(ctx, x, y, time) {
 function leaf(ctx, x, y, rx, ry, angle, color, vein) {
   ctx.fillStyle = color;
   ctx.beginPath(); ctx.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2); ctx.fill();
+  // A dark rim, so every leaf keeps its edge against the soil and
+  // against its neighbours in a thumbnail.
+  ctx.strokeStyle = alpha(V7.deepLeaf, 0.55);
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
   const ca = Math.cos(angle);
   const sa = Math.sin(angle);
   const at = (dx, dy) => [x + dx * ca - dy * sa, y + dx * sa + dy * ca];
@@ -1114,10 +1129,11 @@ function drawCrop(ctx, plot, x, y, time) {
   const bob = Math.sin(time * 0.0015 + x * 0.05) * 1.5;
   const baseY = y + 26;
 
-  // A soft shadow grounds the plant on its bed, cast down and right.
-  ctx.fillStyle = alpha(V7.ink, 0.14);
+  // A soft shadow grounds the plant on its bed, cast down and right —
+  // dark enough that the plant separates from the soil at a glance.
+  ctx.fillStyle = alpha(V7.ink, 0.22);
   ctx.beginPath();
-  ctx.ellipse(x + 3, baseY + 8, 18, 5, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 3, baseY + 8, 20, 5.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // The photo plant when the atlases are loaded; otherwise the
@@ -1126,6 +1142,43 @@ function drawCrop(ctx, plot, x, y, time) {
     const spr = sprite(`crop-${crop.id}-${stage}`, 80, 92, (c) => drawCropShape(c, crop, stage, 40, 70, 0));
     if (spr) ctx.drawImage(spr, Math.round(x - 40), Math.round(baseY - 70 + bob));
     else drawCropShape(ctx, crop, stage, x, baseY, bob);
+  }
+
+  if (plot.wilted) {
+    // Wilted: a dry yellow wash over the plant, drooping strokes down
+    // the wash, and a badge on the bed — a thirsty bed must read as
+    // thirsty at any stage, not just smaller. The wash scales with the
+    // plant so a sprout is not buried under it.
+    const wrx = 12 + stage * 6;
+    const wry = 10 + stage * 5;
+    ctx.fillStyle = alpha('#c9973f', 0.30);
+    ctx.beginPath();
+    ctx.ellipse(x, baseY - 12, wrx, wry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const wtop = baseY - 12 - wry;
+    const wbot = baseY - 12 + wry;
+    ctx.strokeStyle = '#7a5a1e';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (const dx of [-wrx * 0.5, 0, wrx * 0.5]) {
+      ctx.beginPath();
+      ctx.moveTo(x + dx, wtop + 2);
+      ctx.quadraticCurveTo(x + dx + 5, (wtop + wbot) / 2, x + dx - 3, wbot - 2);
+      ctx.stroke();
+    }
+    // A wilt badge, bottom-right of the bed, drawn in strokes so it
+    // reads in any browser: a drooping sprout on a dark amber disc.
+    const bx = x + PLOT_W / 2 - 14;
+    const by = y + PLOT_H / 2 - 14;
+    ctx.fillStyle = '#8a5a1e';
+    ctx.beginPath(); ctx.arc(bx, by, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = V7.cream;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = '#f2c14e';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(bx, by + 5); ctx.quadraticCurveTo(bx - 1, by - 2, bx + 3, by - 6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx, by + 5); ctx.quadraticCurveTo(bx + 1, by - 1, bx - 4, by - 5); ctx.stroke();
   }
 
   if (stage !== 3) return;
@@ -1688,6 +1741,25 @@ function drawTopBar(ctx, state, time) {
     ctx.fillText('🌇 dusk — day ends soon', VIEW_W / 2 + 142, 32);
     ctx.textAlign = 'center';
   }
+
+  // The season goal on the right: what the season is working toward and
+  // how close it is, on every screen — the run's arc at a glance.
+  const goal = SEASON_GOAL_COINS;
+  const earned = state.coinsEarned;
+  const gfrac = Math.max(0, Math.min(1, earned / goal));
+  const gx = 1010;
+  const gw = VIEW_W - 24 - gx;
+  const met = goalMet(state);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = V7.ink;
+  ctx.font = font(15, 700);
+  ctx.fillText(met ? `🎯 Goal ✓ ${earned}/${goal}` : `🎯 Goal ${earned}/${goal}`, gx, 28);
+  ctx.fillStyle = mix(V7.cream, V7.soil, 0.5);
+  roundRect(ctx, gx, 33, gw, 8, 4);
+  ctx.fill();
+  ctx.fillStyle = met ? V7.deepLeaf : V7.sun;
+  roundRect(ctx, gx, 33, Math.max(8, gw * gfrac), 8, 4);
+  ctx.fill();
 }
 
 function drawToolbar(ctx, state) {
@@ -1944,7 +2016,7 @@ function drawTitle(ctx, state, time) {
   ctx.fillStyle = V7.ink;
   ctx.font = font(16, 500);
   const lines = [
-    'Goal: the richest garden in 15 days — Spring, Summer, Autumn',
+    `Goal: earn ${SEASON_GOAL_COINS} coins in 15 days — Spring, Summer, Autumn`,
     'Click a bed to walk there and use your tool · 1–5 switch tools',
     'Star crop pays double: Spring lettuce · Summer tomato · Autumn pumpkin',
     'Friends grow faster side by side: Radish ♥ Lettuce · Sunflower ♥ Tomato',
@@ -2006,6 +2078,12 @@ function drawSeasonEnd(ctx, state, time) {
   ctx.fillStyle = alpha(V7.ink, 0.6);
   ctx.font = font(15, 500);
   ctx.fillText('Score = coins earned + 5 per harvest', VIEW_W / 2, 296);
+  // The season goal, met or missed, right under the final score.
+  ctx.fillStyle = goalMet(state) ? V7.deepLeaf : shade(V7.red, 0.8);
+  ctx.font = font(22, 700);
+  ctx.fillText(goalMet(state)
+    ? `🎯 Season goal reached — ${state.coinsEarned}/${SEASON_GOAL_COINS} coins!`
+    : `🎯 Season goal missed — ${state.coinsEarned}/${SEASON_GOAL_COINS} coins`, VIEW_W / 2, 322);
   ctx.fillStyle = V7.ink;
   ctx.font = font(18, 500);
   const rows = [
@@ -2013,7 +2091,7 @@ function drawSeasonEnd(ctx, state, time) {
     `Crops harvested: ${state.harvests}  ·  Seeds planted: ${state.stats.planted}`,
     `Beds watered: ${state.stats.watered}  ·  Weeds pulled: ${state.stats.weedsPulled}  ·  Aphids shooed: ${state.stats.pestsShooed}`,
   ];
-  rows.forEach((row, i) => ctx.fillText(row, VIEW_W / 2, 322 + i * 32));
+  rows.forEach((row, i) => ctx.fillText(row, VIEW_W / 2, 348 + i * 32));
 
   // The best crop of the run.
   const best = Object.entries(state.basket).sort((a, b) => b[1] - a[1])[0];
@@ -2021,7 +2099,7 @@ function drawSeasonEnd(ctx, state, time) {
     const crop = cropById(best[0]);
     ctx.font = font(16, 500);
     ctx.fillStyle = alpha(V7.ink, 0.6);
-    ctx.fillText(`Your best crop: ${crop.name} × ${best[1]}`, VIEW_W / 2, 436);
+    ctx.fillText(`Your best crop: ${crop.name} × ${best[1]}`, VIEW_W / 2, 452);
   }
   ctx.fillStyle = V7.deepLeaf;
   ctx.font = font(22, 700);
