@@ -5,7 +5,7 @@
 // things (toasts, bees, walk animation, pause) are left out and rebuilt
 // fresh on load, so a save can never carry a broken frame with it.
 
-import { DAY_SECONDS } from './config.js';
+import { DAY_SECONDS, CAN_CAPACITY } from './config.js';
 
 const KEY = 'sunnypatch-save-v1';
 const VERSION = 1;
@@ -30,6 +30,7 @@ export function serializeState(state) {
       pest: p.pest,
       wilted: !!p.wilted,
       dryStreak: p.dryStreak || 0,
+      fertilized: !!p.fertilized,
       crop: p.crop ? { id: p.crop.id, points: p.crop.points } : null,
     })),
     gardener: { ...state.gardener },
@@ -70,9 +71,15 @@ export function applySave(state, data) {
     ...p,
     wilted: !!p.wilted,
     dryStreak: p.dryStreak || 0,
+    fertilized: !!p.fertilized,
     crop: p.crop ? { ...p.crop } : null,
   }));
   state.gardener = { ...data.gardener };
+  // Old saves predate the golden can: a gardener without a capacity
+  // reads as a plain can, and an upgraded flag it never had stays off.
+  if (typeof state.gardener.canCapacity !== 'number') state.gardener.canCapacity = CAN_CAPACITY;
+  if (typeof state.gardener.canUpgraded !== 'boolean') state.gardener.canUpgraded = false;
+  if (typeof state.gardener.upgradedSeason !== 'number') state.gardener.upgradedSeason = -1;
   state.stats = { ...data.stats };
   state.over = false;
   state.paused = false;
