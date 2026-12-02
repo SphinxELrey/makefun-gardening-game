@@ -10,7 +10,7 @@ import {
   COLS, ROWS, PLOT_W, PLOT_H, PLOT_GAP_X, PLOT_GAP_Y, GARDEN_X, GARDEN_Y,
   CROPS, STAR_CROP, COMPANIONS, RAIN_CHANCE, START_COINS, START_SEEDS, MOISTURE_MAX, CAN_CAPACITY,
   DAYS_PER_SEASON, TOTAL_DAYS, PEST_FIRST_DAY, PESTS_PER_DAY, WEEDS_PER_DAY,
-  SPAWN, POND, POND_REFILL_RADIUS,
+  SPAWN, POND, POND_REFILL_RADIUS, SEASON_GOAL_COINS, WILT_AFTER_DRY_DAYS, WILT_VALUE_RATE,
 } from './config.js';
 
 export const cropById = (id) => CROPS.find((c) => c.id === id);
@@ -75,9 +75,15 @@ export function hasCompanion(state, index) {
   return neighbourPlots(index).some((j) => state.plots[j].crop?.id === friend);
 }
 
-export function sellPrice(cropId, day) {
+export function sellPrice(cropId, day, wilted = false) {
   const base = cropById(cropId).sell;
-  return isStarCrop(cropId, day) ? base * 2 : base;
+  const priced = isStarCrop(cropId, day) ? base * 2 : base;
+  return wilted ? Math.max(1, Math.floor(priced * WILT_VALUE_RATE)) : priced;
+}
+
+// The season goal, met when the coins earned this run reach the target.
+export function goalMet(state) {
+  return state.coinsEarned >= SEASON_GOAL_COINS;
 }
 
 export function scoreOf(state) {
@@ -87,7 +93,7 @@ export function scoreOf(state) {
 export function createGarden(seed) {
   const plots = [];
   for (let i = 0; i < COLS * ROWS; i++) {
-    plots.push({ tilled: false, moisture: 0, weed: false, pest: false, crop: null });
+    plots.push({ tilled: false, moisture: 0, weed: false, pest: false, crop: null, wilted: false, dryStreak: 0 });
   }
   return {
     seed,
@@ -148,6 +154,8 @@ export function useToolOn(state, index) {
     if (plot.crop) {
       // Pull a planted crop out by the roots: no refund, the bed stays tilled.
       plot.crop = null;
+      plot.wilted = false;
+      plot.dryStreak = 0;
       return 'uproot';
     }
     return 'noop';
@@ -176,20 +184,30 @@ export function useToolOn(state, index) {
     g.can--;
     plot.moisture = MOISTURE_MAX;
     state.stats.watered++;
+    // Water in time saves a wilted crop: the thirst ends at once.
+    if (plot.wilted) {
+      plot.wilted = false;
+      plot.dryStreak = 0;
+      say(state, 'Saved from wilting!');
+    }
     return 'water';
   }
 
   if (g.tool === 'sickle') {
     if (!plot.crop) return 'noop';
     if (!isMature(plot)) { say(state, 'Not ripe yet — give it another day'); return 'noop'; }
-    const price = sellPrice(plot.crop.id, state.day);
+    const wasWilted = !!plot.wilted;
+    const price = sellPrice(plot.crop.id, state.day, wasWilted);
     const crop = cropById(plot.crop.id);
     state.coins += price;
     state.coinsEarned += price;
     state.harvests++;
     state.basket[plot.crop.id] = (state.basket[plot.crop.id] || 0) + 1;
     plot.crop = null;
+    plot.wilted = false;
+    plot.dryStreak = 0;
     if (isStarCrop(crop.id, state.day)) say(state, `Star crop! ${crop.name} sold for ${price} coins`);
+    else if (wasWilted) say(state, `Wilted ${crop.name} sold for ${price} coins — water thirsty beds in time`);
     return 'harvest';
   }
 
@@ -249,6 +267,9 @@ export function endDay(state, rng) {
   // and a companion adds one more.
   // A pest left on a crop nibbles one growth point overnight, then moves
   // on — the plant survives, just set back a little.
+  // Thirst: a crop left dry at a day-end counts a dry day. Two dry
+  // day-ends in a row wilt it, and a wilted crop stops growing until
+  // it is watered again.
   state.plots.forEach((plot) => {
     if (!plot.crop) return;
     if (plot.pest) {
@@ -257,16 +278,20 @@ export function endDay(state, rng) {
       return;
     }
     if (plot.moisture >= 1) {
-      plot.crop.points += 1;
+      if (!plot.wilted) plot.crop.points += 1;
+      plot.dryStreak = 0;
+    } else {
+      plot.dryStreak = (plot.dryStreak || 0) + 1;
+      if (plot.dryStreak >= WILT_AFTER_DRY_DAYS) plot.wilted = true;
     }
   });
   boosted.forEach((i) => {
     const plot = state.plots[i];
-    if (plot.crop && !isMature(plot)) plot.crop.points += 1;
+    if (plot.crop && !isMature(plot) && !plot.wilted) plot.crop.points += 1;
   });
   companioned.forEach((i) => {
     const plot = state.plots[i];
-    if (plot.crop && !isMature(plot)) plot.crop.points += 1;
+    if (plot.crop && !isMature(plot) && !plot.wilted) plot.crop.points += 1;
   });
 
   // Thirst: every bed dries by one overnight. Water carries between days.
@@ -313,6 +338,11 @@ export function decideRain(state, rng) {
   if (rains) {
     state.plots.forEach((plot) => {
       if (plot.tilled) plot.moisture = MOISTURE_MAX;
+      // Rain saves thirsty crops too: a wilted bed drinks and recovers.
+      if (plot.crop && plot.wilted) {
+        plot.wilted = false;
+        plot.dryStreak = 0;
+      }
     });
   }
   return rains;
