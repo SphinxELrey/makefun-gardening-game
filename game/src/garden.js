@@ -8,9 +8,9 @@
 
 import {
   COLS, ROWS, PLOT_W, PLOT_H, PLOT_GAP_X, PLOT_GAP_Y, GARDEN_X, GARDEN_Y,
-  CROPS, STAR_CROP, START_COINS, START_SEEDS, MOISTURE_MAX, CAN_CAPACITY,
+  CROPS, STAR_CROP, COMPANIONS, RAIN_CHANCE, START_COINS, START_SEEDS, MOISTURE_MAX, CAN_CAPACITY,
   DAYS_PER_SEASON, TOTAL_DAYS, PEST_FIRST_DAY, PESTS_PER_DAY, WEEDS_PER_DAY,
-  SPAWN,
+  SPAWN, POND, POND_REFILL_RADIUS,
 } from './config.js';
 
 export const cropById = (id) => CROPS.find((c) => c.id === id);
@@ -61,6 +61,20 @@ export function isStarCrop(cropId, day) {
   return cropId === starCropOf(day);
 }
 
+// The crop this one grows faster beside, or null when it keeps to itself.
+export function companionOf(cropId) {
+  return COMPANIONS[cropId] || null;
+}
+
+// True when a neighbouring bed holds this crop's companion.
+export function hasCompanion(state, index) {
+  const plot = state.plots[index];
+  if (!plot.crop) return false;
+  const friend = companionOf(plot.crop.id);
+  if (!friend) return false;
+  return neighbourPlots(index).some((j) => state.plots[j].crop?.id === friend);
+}
+
 export function sellPrice(cropId, day) {
   const base = cropById(cropId).sell;
   return isStarCrop(cropId, day) ? base * 2 : base;
@@ -85,8 +99,14 @@ export function createGarden(seed) {
     basket: {},
     plots,
     bees: [],
+    popups: [],
+    rain: false,
+    dayEarnedStart: 0,
+    dayHarvestsStart: 0,
     gardener: { x: SPAWN.x, y: SPAWN.y, tool: 'water', seedId: 'radish', can: CAN_CAPACITY },
     toast: null,
+    dusk: false,
+    duskToastShown: false,
     over: false,
     paused: false,
     started: false,
@@ -124,6 +144,11 @@ export function useToolOn(state, index) {
       plot.tilled = true;
       plot.moisture = 0;
       return 'till';
+    }
+    if (plot.crop) {
+      // Pull a planted crop out by the roots: no refund, the bed stays tilled.
+      plot.crop = null;
+      return 'uproot';
     }
     return 'noop';
   }
@@ -179,6 +204,14 @@ export function refillCan(state) {
   return 'refill';
 }
 
+// Close enough to the pond to dip the can in. The ring is wider than
+// the pond's push-out ring, so the gardener can stand at the water's
+// edge and still be inside it.
+export function nearPond(state) {
+  const g = state.gardener;
+  return Math.hypot(g.x - POND.x, g.y - POND.y) <= POND_REFILL_RADIUS;
+}
+
 // ---- the day ---------------------------------------------------------------
 // A day ends when the timer runs out or the gardener sleeps. Growth,
 // thirst, pests and weeds all happen here, in this order.
@@ -203,12 +236,23 @@ export function endDay(state, rng) {
     }
   });
 
-  // Growth: a crop drinks one water and grows one point; a bee adds one.
-  // A pest left on a crop eats the whole plant instead, then moves on.
+  // Companion planting: a crop with its friend in a neighbouring bed
+  // banks one extra growth point, on top of its watered point.
+  const companioned = new Set();
+  state.plots.forEach((plot, i) => {
+    if (plot.crop && !isMature(plot) && !plot.pest && hasCompanion(state, i)) {
+      companioned.add(i);
+    }
+  });
+
+  // Growth: a crop drinks one water and grows one point; a bee adds one,
+  // and a companion adds one more.
+  // A pest left on a crop nibbles one growth point overnight, then moves
+  // on — the plant survives, just set back a little.
   state.plots.forEach((plot) => {
     if (!plot.crop) return;
     if (plot.pest) {
-      plot.crop = null;
+      plot.crop.points = Math.max(0, plot.crop.points - 1);
       plot.pest = false;
       return;
     }
@@ -217,6 +261,10 @@ export function endDay(state, rng) {
     }
   });
   boosted.forEach((i) => {
+    const plot = state.plots[i];
+    if (plot.crop && !isMature(plot)) plot.crop.points += 1;
+  });
+  companioned.forEach((i) => {
     const plot = state.plots[i];
     if (plot.crop && !isMature(plot)) plot.crop.points += 1;
   });
@@ -250,7 +298,24 @@ export function endDay(state, rng) {
   state.day += 1;
   if (state.day > TOTAL_DAYS) {
     state.over = true;
+    state.rain = false;
+  } else {
+    decideRain(state, rng);
   }
+}
+
+// The new day's weather: about one day in four rains (never day 1), and
+// rain waters every tilled bed for free, so the day's growth costs no
+// water at all. Returns true when it rains.
+export function decideRain(state, rng) {
+  const rains = state.day > 1 && rng.chance(RAIN_CHANCE);
+  state.rain = rains;
+  if (rains) {
+    state.plots.forEach((plot) => {
+      if (plot.tilled) plot.moisture = MOISTURE_MAX;
+    });
+  }
+  return rains;
 }
 
 function neighbourPlots(i) {

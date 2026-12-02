@@ -4,7 +4,7 @@
 // The game logic itself lives in garden.js; this file only moves the pointer.
 
 import { plotAtPoint, plotCenter } from './garden.js';
-import { CROPS, TOOLS, VIEW_W, VIEW_H, POND } from './config.js';
+import { CROPS, TOOLS, VIEW_W, VIEW_H, POND, POND_CLICK_RADIUS, POND_WALK_OFFSET } from './config.js';
 
 export function createInput(canvas, state, hooks) {
   const input = {
@@ -50,11 +50,14 @@ export function createInput(canvas, state, hooks) {
     input.mouse.y = p.y;
     input.mouse.down = true;
 
-    // The pond refills the can: walk there first, then drink.
+    // The pond refills the can: walk there first, then drink. The tap
+    // target is generous on purpose — a finger on a phone lands it
+    // first time — and the walk target sits outside the pond's
+    // push-out ring, so the gardener can actually arrive.
     const pondDx = p.x - POND.x;
     const pondDy = p.y - POND.y;
-    if (pondDx * pondDx + pondDy * pondDy < (POND.r + 14) * (POND.r + 14)) {
-      input.walkTarget = { x: POND.x + POND.r + 8, y: POND.y };
+    if (pondDx * pondDx + pondDy * pondDy < POND_CLICK_RADIUS * POND_CLICK_RADIUS) {
+      input.walkTarget = { x: POND.x + POND_WALK_OFFSET, y: POND.y };
       input.arriveAction = 'refill';
       return;
     }
@@ -86,6 +89,7 @@ export function createInput(canvas, state, hooks) {
     if (key === 'n' && state.started && !state.over) { hooks.onSleep(); return; }
     if (key === 'r' && state.over) { hooks.onRestart(); return; }
     if (key === 'enter' && !state.started) { hooks.onStart(); return; }
+    if (key === 'c' && !state.started) { hooks.onContinue(); return; }
     if (!state.started || state.over) return;
 
     // Number keys: tools first, seeds while the seed pouch is open.

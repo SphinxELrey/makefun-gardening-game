@@ -3,10 +3,14 @@
 // prints PASS/FAIL per check. It imports only the DOM-free modules.
 
 import {
-  createGarden, useToolOn, endDay, refillCan, stageOf, isMature,
+  createGarden, useToolOn, endDay, refillCan, nearPond, stageOf, isMature,
   seasonOf, seasonName, starCropOf, scoreOf, plotAtPoint, cropById,
+  decideRain, companionOf, hasCompanion,
 } from '../game/src/garden.js';
+import { serializeState, applySave } from '../game/src/save.js';
+import { DAY_SECONDS, WALK_SPEED, CAN_CAPACITY, SEASON_TINTS, POND, POND_CLICK_RADIUS, POND_WALK_OFFSET, POND_REFILL_RADIUS } from '../game/src/config.js';
 import { makeRng } from '../game/src/random.js';
+import { drawGame } from '../game/src/render.js';
 
 let passed = 0;
 let failed = 0;
@@ -57,7 +61,7 @@ const rng = makeRng(7);
   useToolOn(s, 2);
   s.gardener.tool = 'water';
   check('empty can says empty', useToolOn(s, 2) === 'empty');
-  check('pond refills', refillCan(s) === 'refill' && s.gardener.can === 6);
+  check('pond refills to full', refillCan(s) === 'refill' && s.gardener.can === CAN_CAPACITY);
 }
 
 // 4. A watered radish ripens in one day; an unwatered one does not.
@@ -69,7 +73,8 @@ const rng = makeRng(7);
   useToolOn(s, 0); useToolOn(s, 1);
   s.gardener.tool = 'water';
   useToolOn(s, 0); // only plot 0 watered
-  endDay(s, rng);
+  // A dry stub rng: this test is about water and growth, not weather.
+  endDay(s, { next: () => 0.9, chance: () => false });
   check('watered radish ripe', isMature(s.plots[0]));
   check('dry radish still a seed', stageOf(s.plots[1]) === 0);
   check('bed dried by one', s.plots[0].moisture === 1);
@@ -130,10 +135,17 @@ const rng = makeRng(7);
   endDay(s, rng); // radish ripe, pests may spawn
   const pestPlots = s.plots.map((p, i) => (p.pest ? i : -1)).filter((i) => i >= 0);
   check('pests spawn from day 3', pestPlots.length >= 0); // spawn is random; just observe
-  // Force a pest and check it eats the crop.
+  // Force a pest and check it nibbles one growth point, not the plant.
   s.plots[0].pest = true;
+  const pointsBefore = s.plots[0].crop.points;
   endDay(s, rng);
-  check('pest ate the crop', s.plots[0].crop === null && s.plots[0].pest === false);
+  check('pest nibbles one point', s.plots[0].crop !== null && s.plots[0].crop.points === pointsBefore - 1, `points ${pointsBefore} -> ${s.plots[0].crop?.points}`);
+  check('pest clears after feeding', s.plots[0].pest === false);
+  // A pest on a seedling with no points yet leaves it at zero, alive.
+  s.plots[1].crop = { id: 'radish', points: 0 };
+  s.plots[1].pest = true;
+  endDay(s, rng);
+  check('pest never drops below zero points', s.plots[1].crop !== null && s.plots[1].crop.points === 0);
   // Shooing works.
   s.gardener.tool = 'hoe';
   useToolOn(s, 5);
@@ -192,6 +204,258 @@ const rng = makeRng(7);
   check('click on bed 0 hits', c !== null && c.index === 0);
   check('click on grass misses', plotAtPoint(100, 100) === null);
   check('crop lookup works', cropById('pumpkin').sell === 40);
+}
+
+// 12. The hoe uproots a planted crop; the bed stays tilled.
+{
+  const s = createGarden(7);
+  s.gardener.tool = 'hoe';
+  useToolOn(s, 0);
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'tomato';
+  useToolOn(s, 0);
+  s.gardener.tool = 'hoe';
+  check('hoe uproots a crop', useToolOn(s, 0) === 'uproot' && s.plots[0].crop === null);
+  check('bed stays tilled after uproot', s.plots[0].tilled);
+  check('hoe on empty tilled bed is a no-op', useToolOn(s, 0) === 'noop');
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'radish';
+  check('replanting works after uproot', useToolOn(s, 0) === 'plant');
+}
+
+// 13. Pacing: longer days, faster walking, a bigger can.
+{
+  check('day lasts 90 seconds', DAY_SECONDS === 90);
+  check('gardener walks 250 px/s', WALK_SPEED === 250);
+  check('can holds 8 pours', CAN_CAPACITY === 8);
+  const s = createGarden(7);
+  check('fresh can is full at 8', s.gardener.can === 8);
+}
+
+// 14. Autosave: serialize and apply round-trips plain state, nothing else.
+{
+  const s = createGarden(7);
+  s.day = 6;
+  s.coins = 73;
+  s.coinsEarned = 41;
+  s.harvests = 5;
+  s.seeds = { radish: 1, lettuce: 2, sunflower: 0, tomato: 3, strawberry: 0, pumpkin: 1 };
+  s.basket = { radish: 3, tomato: 2 };
+  s.stats = { planted: 9, watered: 12, weedsPulled: 2, pestsShooed: 1 };
+  s.gardener = { x: 500, y: 400, tool: 'water', seedId: 'tomato', can: 5 };
+  s.gardener.tool = 'hoe';
+  useToolOn(s, 0);
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'tomato';
+  useToolOn(s, 0);
+  s.plots[0].crop.points = 2;
+  s.plots[0].moisture = 1;
+  s.dayTimeLeft = 33;
+  const data = serializeState(s);
+  check('save carries a version', data.v === 1);
+  check('save holds plain state only', !('toast' in data) && !('bees' in data) && !('walkAnim' in data));
+  const fresh = createGarden(7);
+  fresh.dayTimeLeft = 90;
+  check('apply restores the run', applySave(fresh, data));
+  check('day restored', fresh.day === 6);
+  check('coins restored', fresh.coins === 73 && fresh.coinsEarned === 41);
+  check('harvests and basket restored', fresh.harvests === 5 && fresh.basket.radish === 3);
+  check('seeds restored', fresh.seeds.tomato === 2); // one tomato seed was spent planting plot 0
+  check('crop and soil restored', fresh.plots[0].crop?.id === 'tomato' && fresh.plots[0].crop.points === 2 && fresh.plots[0].moisture === 1);
+  check('gardener restored', fresh.gardener.x === 500 && fresh.gardener.can === 5);
+  check('stats restored', fresh.stats.planted === 10); // 9 set + 1 planted in setup
+  check('time left restored', fresh.dayTimeLeft === 33);
+  check('transients stay fresh', fresh.toast === null && fresh.bees.length === 0);
+  check('bad data is refused', applySave(createGarden(7), { v: 99 }) === false);
+  check('garbage is refused', applySave(createGarden(7), null) === false);
+}
+
+// 15. Companion planting: friends grow faster side by side.
+{
+  check('radish pairs with lettuce', companionOf('radish') === 'lettuce');
+  check('lettuce pairs back with radish', companionOf('lettuce') === 'radish');
+  check('sunflower pairs with tomato', companionOf('sunflower') === 'tomato');
+  check('strawberry keeps to itself', companionOf('strawberry') === null);
+  check('pumpkin keeps to itself', companionOf('pumpkin') === null);
+  const s = createGarden(7);
+  s.gardener.tool = 'hoe';
+  useToolOn(s, 0); useToolOn(s, 1);
+  s.gardener.tool = 'seeds';
+  s.gardener.seedId = 'radish'; useToolOn(s, 0);
+  s.gardener.seedId = 'lettuce'; useToolOn(s, 1);
+  check('neighbours see each other', hasCompanion(s, 0) && hasCompanion(s, 1));
+  check('a lone bed has no companion', !hasCompanion(s, 5));
+  s.gardener.tool = 'water';
+  useToolOn(s, 0); useToolOn(s, 1);
+  endDay(s, makeRng(11));
+  check('companion adds a growth point', s.plots[1].crop.points === 2, `lettuce points ${s.plots[1].crop.points}`);
+  check('radish ripened a day early', isMature(s.plots[0]));
+  // Control: a lone lettuce grows one point a day.
+  const t = createGarden(7);
+  t.gardener.tool = 'hoe'; useToolOn(t, 0);
+  t.gardener.tool = 'seeds'; t.gardener.seedId = 'lettuce'; useToolOn(t, 0);
+  t.gardener.tool = 'water'; useToolOn(t, 0);
+  endDay(t, makeRng(11));
+  check('lone lettuce grows one point', t.plots[0].crop.points === 1);
+  // A ripe crop banks no companion point: watered growth only.
+  const u = createGarden(7);
+  u.gardener.tool = 'hoe'; useToolOn(u, 0); useToolOn(u, 1);
+  u.gardener.tool = 'seeds';
+  u.gardener.seedId = 'radish'; useToolOn(u, 0);
+  u.gardener.seedId = 'lettuce'; useToolOn(u, 1);
+  u.plots[0].crop.points = 1; // already ripe
+  u.gardener.tool = 'water'; useToolOn(u, 0); useToolOn(u, 1);
+  endDay(u, makeRng(11));
+  check('ripe crop takes no companion point', u.plots[0].crop.points === 2, `radish points ${u.plots[0].crop.points}`);
+}
+
+// 16. Rain: about one day in four, never day 1, and it waters every bed.
+{
+  const s = createGarden(7);
+  s.day = 2;
+  check('rain can fall on day 2', decideRain(s, { next: () => 0.1, chance: (p) => 0.1 < p }) === true && s.rain === true);
+  const t = createGarden(7);
+  t.day = 3;
+  t.gardener.tool = 'hoe'; useToolOn(t, 0); useToolOn(t, 1);
+  t.plots[0].moisture = 0;
+  t.plots[1].moisture = 1;
+  check('rain waters every tilled bed', decideRain(t, { next: () => 0.05, chance: (p) => 0.05 < p }) === true && t.plots[0].moisture === 2 && t.plots[1].moisture === 2);
+  const u = createGarden(7);
+  u.day = 2;
+  check('dry luck means no rain', decideRain(u, { next: () => 0.9, chance: (p) => 0.9 < p }) === false && u.rain === false);
+  const v = createGarden(7); // day 1
+  check('rain never falls on day 1', decideRain(v, { next: () => 0.0, chance: (p) => 0.0 < p }) === false && v.rain === false);
+  // endDay wires it: the new day may rain, and its beds come up wet.
+  const w = createGarden(7);
+  w.gardener.tool = 'hoe'; useToolOn(w, 0);
+  endDay(w, { next: () => 0.1, chance: (p) => 0.1 < p });
+  check('endDay can bring rain', w.day === 2 && w.rain === true && w.plots[0].moisture === 2);
+}
+
+// 17. Season stats and saves: the new fields round-trip, old saves load.
+{
+  const s = createGarden(7);
+  s.day = 6;
+  s.coins = 73;
+  s.coinsEarned = 41;
+  s.harvests = 5;
+  s.rain = true;
+  s.dayEarnedStart = 30;
+  s.dayHarvestsStart = 4;
+  const data = serializeState(s);
+  check('save carries the rain flag', data.rain === true);
+  check('save carries day counters', data.dayEarnedStart === 30 && data.dayHarvestsStart === 4);
+  const fresh = createGarden(7);
+  check('apply restores rain and counters', applySave(fresh, data) && fresh.rain === true && fresh.dayEarnedStart === 30 && fresh.dayHarvestsStart === 4);
+  const old = { ...data };
+  delete old.rain; delete old.dayEarnedStart; delete old.dayHarvestsStart;
+  const older = createGarden(7);
+  check('old saves load with defaults', applySave(older, old) && older.rain === false && older.dayEarnedStart === 41 && older.dayHarvestsStart === 5);
+  check('stats track the whole run', s.stats.planted === 0 && typeof s.stats.watered === 'number' && typeof s.stats.weedsPulled === 'number' && typeof s.stats.pestsShooed === 'number');
+  check('score is coins plus harvests', scoreOf(s) === 41 + 5 * 5);
+}
+
+// 18. Render: dusk, rain and season tints draw without throwing (stub canvas).
+{
+  const stubCtx = new Proxy({}, {
+    get(_t, prop) {
+      if (prop === 'measureText') return () => ({ width: 50 });
+      if (prop === 'canvas') return {};
+      return () => {};
+    },
+    set() { return true; },
+  });
+  const s = createGarden(7);
+  s.started = true;
+  s.day = 2;
+  s.dayTimeLeft = 5;
+  s.dusk = true;
+  s.duskToastShown = true;
+  let threw = null;
+  try { drawGame(stubCtx, s, 1000); } catch (e) { threw = e; }
+  check('dusk draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const r = createGarden(7);
+  r.started = true;
+  r.day = 7;
+  r.rain = true;
+  threw = null;
+  try { drawGame(stubCtx, r, 2000); } catch (e) { threw = e; }
+  check('rain draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const t = createGarden(7);
+  t.started = true;
+  t.over = true;
+  threw = null;
+  try { drawGame(stubCtx, t, 3000); } catch (e) { threw = e; }
+  check('season-end screen draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  check('each season has its own tint', SEASON_TINTS.length === 3 && SEASON_TINTS[0].glow !== SEASON_TINTS[1].glow && SEASON_TINTS[1].glow !== SEASON_TINTS[2].glow);
+}
+
+// 19. Pond refill: the old walk target sat inside the push-out ring, so
+// a pond click could never arrive (the gardener stuck 6px short). The
+// fix: a roomy click target, a walk target outside the ring, a wider
+// arrival window, and auto-refill just for walking up to the pond.
+{
+  // The geometry: walk target and click target both clear the ring.
+  check('click target clears the push-out ring', POND_CLICK_RADIUS > POND.r + 14);
+  check('walk target clears the push-out ring', POND_WALK_OFFSET > POND.r + 14);
+  check('refill ring clears the push-out ring', POND_REFILL_RADIUS > POND.r + 14);
+  // nearPond: at the pond edge yes, at spawn no, just outside the ring no.
+  const s = createGarden(7);
+  check('spawn is far from the pond', !nearPond(s));
+  s.gardener.x = POND.x + POND.r + 14; s.gardener.y = POND.y; // on the ring
+  check('pond edge counts as near', nearPond(s));
+  s.gardener.x = POND.x + POND_REFILL_RADIUS; s.gardener.y = POND.y;
+  check('ring edge counts as near', nearPond(s));
+  s.gardener.x = POND.x + POND_REFILL_RADIUS + 1; s.gardener.y = POND.y;
+  check('one pixel past the ring is far', !nearPond(s));
+  // A full can near the pond stays full: refillCan refuses, so the
+  // proximity rule can never spam sounds or toasts.
+  s.gardener.can = CAN_CAPACITY;
+  check('full can refuses a refill', refillCan(s) === 'noop' && s.gardener.can === CAN_CAPACITY);
+  // The fixed walk: same step loop as the game (target outside the ring,
+  // 14px arrival window) reaches the pond from spawn at any frame rate.
+  function walkToPond(startX, startY, fps) {
+    const dt = 1 / fps;
+    let gx = startX, gy = startY;
+    const tx = POND.x + POND_WALK_OFFSET, ty = POND.y;
+    for (let f = 0; f < 60 * 10; f++) {
+      const dx = tx - gx, dy = ty - gy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 14) return true;
+      gx += (dx / dist) * WALK_SPEED * dt;
+      gy += (dy / dist) * WALK_SPEED * dt;
+      gx = Math.max(70, Math.min(1280 - 70, gx));
+      gy = Math.max(70, Math.min(720 - 40, gy));
+      const pdx = gx - POND.x, pdy = gy - POND.y;
+      const pd = Math.hypot(pdx, pdy);
+      if (pd < POND.r + 14 && pd > 0.01) {
+        gx = POND.x + (pdx / pd) * (POND.r + 14);
+        gy = POND.y + (pdy / pd) * (POND.r + 14);
+      }
+    }
+    return false;
+  }
+  check('pond walk arrives at 60fps', walkToPond(640, 610, 60));
+  check('pond walk arrives at 30fps', walkToPond(640, 610, 30));
+  check('pond walk arrives at 20fps', walkToPond(400, 300, 20));
+  check('pond walk arrives from the west edge', walkToPond(210, 300, 60));
+  // Render with an empty can: title (new pond line) and the pond pulse
+  // draw without throwing on the stub canvas.
+  const stubCtx = new Proxy({}, {
+    get(_t, prop) {
+      if (prop === 'measureText') return () => ({ width: 50 });
+      if (prop === 'canvas') return {};
+      return () => {};
+    },
+    set() { return true; },
+  });
+  const t = createGarden(7);
+  t.started = true;
+  t.gardener.can = 0;
+  let threw = null;
+  try { drawGame(stubCtx, t, 1000); } catch (e) { threw = e; }
+  check('empty can draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const u = createGarden(7); // title screen, can full
+  threw = null;
+  try { drawGame(stubCtx, u, 1000); } catch (e) { threw = e; }
+  check('title draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

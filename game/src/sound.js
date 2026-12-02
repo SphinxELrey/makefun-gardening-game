@@ -125,6 +125,13 @@ export const sfx = {
     tone(392.0, 0.25, 0.4, 'sine', 0.3);
     tone(329.63, 0.5, 0.5, 'sine', 0.3);
   },
+  rain() {
+    if (!ensure()) return;
+    // A soft patter as the rain sets in over the beds.
+    noise(0, 1.4, 0.28, 2600);
+    tone(880, 0.2, 0.2, 'sine', 0.12);
+    tone(1174.66, 0.5, 0.25, 'sine', 0.1);
+  },
   pest() {
     if (!ensure()) return;
     tone(220, 0, 0.15, 'sawtooth', 0.12);

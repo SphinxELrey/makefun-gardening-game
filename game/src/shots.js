@@ -4,8 +4,7 @@
 // inventory and the season calendar on screen), then say it is ready.
 // Every scene is fixed by the seed, so the same shot always looks the same.
 
-import { cropById } from './garden.js';
-import { COLS } from './config.js';
+import { CAN_CAPACITY } from './config.js';
 
 function tillAll(state) {
   state.plots.forEach((p) => {
@@ -30,34 +29,45 @@ function placeGardener(state, x, y) {
   state.gardener.x = x;
   state.gardener.y = y;
   state.gardener.tool = 'water';
-  state.gardener.can = 6;
+  state.gardener.can = CAN_CAPACITY;
   state.facing = 1;
   state.walkAnim = 0;
 }
 
 // The scenes, keyed by the ?shot= query the page reads.
 export const SHOTS = {
-  // Cover: Spring day 2, a young garden with every stage on show.
+  // Cover: Spring day 2, a garden already full — every bed planted, all
+  // six crops, every growth stage on show at once.
   day(state) {
     tillAll(state);
     state.day = 2;
     setCoinsAndSeeds(state, 34, { radish: 3, lettuce: 2, sunflower: 2, tomato: 1, strawberry: 1, pumpkin: 0 });
-    // A diagonal of growth: seeds, sprouts, bushes, ripe side by side.
+    // All 24 beds planted: seeds, sprouts, bushes and ripe crops side by side.
     plantAt(state, 0, 'radish', 1);
     plantAt(state, 1, 'lettuce', 1);
     plantAt(state, 2, 'tomato', 2);
     plantAt(state, 3, 'sunflower', 2);
+    plantAt(state, 4, 'strawberry', 0);
+    // One bed left weedy on purpose: the garden is full, but it still
+    // needs tending — the weed reads clearly on its own bed.
     plantAt(state, 6, 'lettuce', 0);
-    plantAt(state, 7, 'radish', 1);
+    plantAt(state, 7, 'radish', 0);
     plantAt(state, 8, 'strawberry', 2);
     plantAt(state, 9, 'tomato', 3);
+    plantAt(state, 10, 'sunflower', 1);
+    plantAt(state, 11, 'lettuce', 2);
     plantAt(state, 12, 'sunflower', 1);
     plantAt(state, 13, 'lettuce', 2);
     plantAt(state, 14, 'radish', 1);
     plantAt(state, 15, 'tomato', 1);
+    plantAt(state, 16, 'pumpkin', 2);
+    plantAt(state, 17, 'strawberry', 3);
+    plantAt(state, 18, 'tomato', 0);
     plantAt(state, 19, 'strawberry', 0);
     plantAt(state, 20, 'sunflower', 2);
     plantAt(state, 21, 'lettuce', 1);
+    plantAt(state, 22, 'pumpkin', 4);
+    plantAt(state, 23, 'radish', 1);
     state.plots[5].weed = true;
     placeGardener(state, 560, 600);
     state.dayTimeLeft = 52;
@@ -67,10 +77,10 @@ export const SHOTS = {
   summer(state) {
     tillAll(state);
     state.day = 7;
-    setCoinsAndSeeds(state, 86, { radish: 2, lettuce: 3, sunflower: 1, tomato: 2, strawberry: 2, pumpkin: 1 });
-    state.basket = { radish: 4, lettuce: 2, sunflower: 1 };
-    state.coinsEarned = 74;
-    state.harvests = 7;
+    setCoinsAndSeeds(state, 96, { radish: 2, lettuce: 3, sunflower: 1, tomato: 2, strawberry: 2, pumpkin: 1 });
+    state.basket = { radish: 4, lettuce: 2, sunflower: 1, tomato: 2, strawberry: 2, pumpkin: 1 };
+    state.coinsEarned = 88;
+    state.harvests = 9;
     plantAt(state, 0, 'tomato', 3);
     plantAt(state, 1, 'sunflower', 2);
     plantAt(state, 2, 'pumpkin', 3);
@@ -87,12 +97,19 @@ export const SHOTS = {
     plantAt(state, 13, 'sunflower', 2);
     plantAt(state, 14, 'tomato', 1);
     plantAt(state, 15, 'radish', 1);
+    plantAt(state, 16, 'pumpkin', 3);
+    // One bed left weedy on purpose, so the weed reads clearly.
     plantAt(state, 18, 'lettuce', 2);
     plantAt(state, 19, 'strawberry', 3);
     plantAt(state, 20, 'pumpkin', 3);
     plantAt(state, 21, 'tomato', 2);
-    state.bees = [{ from: 1, to: 0 }, { from: 6, to: 7 }, { from: 13, to: 12 }];
+    plantAt(state, 22, 'sunflower', 2);
+    plantAt(state, 23, 'radish', 1);
+    state.bees = [{ from: 1, to: 0 }, { from: 6, to: 7 }, { from: 13, to: 12 }, { from: 22, to: 21 }];
     state.plots[17].weed = true;
+    // A rainy summer day: the beds are soaked for free and the rain shows.
+    state.rain = true;
+    state.plots.forEach((p) => { if (p.tilled) p.moisture = 2; });
     placeGardener(state, 700, 590);
     state.dayTimeLeft = 40;
   },
@@ -101,10 +118,10 @@ export const SHOTS = {
   harvest(state) {
     tillAll(state);
     state.day = 12;
-    setCoinsAndSeeds(state, 148, { radish: 1, lettuce: 1, sunflower: 0, tomato: 1, strawberry: 1, pumpkin: 2 });
+    setCoinsAndSeeds(state, 168, { radish: 1, lettuce: 1, sunflower: 0, tomato: 1, strawberry: 1, pumpkin: 2 });
     state.basket = { radish: 6, lettuce: 4, tomato: 5, strawberry: 3, sunflower: 2, pumpkin: 1 };
-    state.coinsEarned = 212;
-    state.harvests = 21;
+    state.coinsEarned = 232;
+    state.harvests = 23;
     plantAt(state, 0, 'pumpkin', 4);
     plantAt(state, 1, 'tomato', 3);
     plantAt(state, 2, 'pumpkin', 4);
@@ -121,9 +138,14 @@ export const SHOTS = {
     plantAt(state, 13, 'pumpkin', 4);
     plantAt(state, 14, 'radish', 1);
     plantAt(state, 15, 'tomato', 3);
+    // One bed left weedy on purpose, so the weed reads clearly.
+    plantAt(state, 17, 'tomato', 2);
+    plantAt(state, 18, 'sunflower', 2);
     plantAt(state, 19, 'strawberry', 3);
     plantAt(state, 20, 'pumpkin', 2);
     plantAt(state, 21, 'lettuce', 2);
+    plantAt(state, 22, 'strawberry', 2);
+    plantAt(state, 23, 'pumpkin', 4);
     state.plots[3].pest = true;
     state.plots[16].weed = true;
     placeGardener(state, 620, 600);
@@ -144,17 +166,16 @@ export const SHOTS = {
   },
 };
 
-// Run one named scene against a fresh state and mark the page ready for
-// the screenshot tool. Unknown names fall back to the cover scene.
+// Run one named scene against a fresh state. Unknown names fall back
+// to the cover scene. The page is marked ready by main.js once the
+// photo atlases have loaded, so screenshots never catch a half-loaded
+// garden.
 export function stageShot(state, name) {
   const scene = SHOTS[name] || SHOTS.day;
   scene(state);
   state.started = true;
   state.shot = true;
   state.dayTimeLeft = state.dayTimeLeft ?? 60;
-  if (typeof window !== 'undefined') {
-    window.__shotReady = true;
-  }
 }
 
 export const SHOT_NAMES = Object.keys(SHOTS);

@@ -2,13 +2,15 @@
 // One file, one job: boot the game, run the frame loop, move the gardener,
 // tick the day timer, and hand every action to the file that owns it.
 
-import { VIEW_W, VIEW_H, DAY_SECONDS, WALK_SPEED, POND, COLS } from './config.js';
-import { createGarden, useToolOn, refillCan, endDay, plotCenter, plotAtPoint } from './garden.js';
+import { VIEW_W, VIEW_H, DAY_SECONDS, WALK_SPEED, POND, COLS, CAN_CAPACITY } from './config.js';
+import { createGarden, useToolOn, refillCan, nearPond, endDay, plotCenter, plotAtPoint, say, isMature } from './garden.js';
 import { createInput } from './input.js';
 import { drawGame } from './render.js';
 import { sfx, startMusic, setMuted } from './sound.js';
 import { makeRng, seedFromQuery } from './random.js';
 import { stageShot } from './shots.js';
+import { assetsReady } from './assets.js';
+import { saveGame, loadSave, hasSave, clearSave, applySave } from './save.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -22,9 +24,20 @@ const state = createGarden(seed);
 state.dayTimeLeft = DAY_SECONDS;
 state.facing = 1;
 state.walkAnim = 0;
+state.hasSave = hasSave();
 
 let lastTime = performance.now();
-let dayRolloverAt = 0;
+
+// Autosaves happen on discrete moments (a day ending, a harvest), never
+// every frame; the throttle only guards bursts of quick harvests.
+let lastSaveAt = 0;
+function saveNow(force = false) {
+  const now = Date.now();
+  if (!force && now - lastSaveAt < 2000) return;
+  lastSaveAt = now;
+  saveGame(state);
+  state.hasSave = hasSave();
+}
 
 function nearestPlot() {
   let best = null;
@@ -41,8 +54,16 @@ function nearestPlot() {
 }
 
 function actOnPlot(index) {
+  const coinsBefore = state.coins;
   const event = useToolOn(state, index);
   playEvent(event);
+  if (event === 'harvest') {
+    // A floating "+N coins" popup rises from the bed that paid.
+    const earned = state.coins - coinsBefore;
+    const c = plotCenter(index % COLS, Math.floor(index / COLS));
+    state.popups.push({ x: c.x, y: c.y - 30, text: `+${earned} 🪙`, at: Date.now() });
+    saveNow();
+  }
 }
 
 function playEvent(event) {
@@ -52,6 +73,7 @@ function playEvent(event) {
   else if (event === 'harvest') { sfx.harvest(); sfx.coin(); }
   else if (event === 'shoo') sfx.shoo();
   else if (event === 'weed') sfx.weed();
+  else if (event === 'uproot') sfx.weed();
   else if (event === 'refill') sfx.refill();
   else if (event === 'empty') sfx.click();
 }
@@ -62,19 +84,37 @@ function sleep() {
 }
 
 function finishDay() {
+  const endedDay = state.day;
+  const matureBefore = state.plots.filter((p) => isMature(p)).length;
+  const earnedToday = state.coinsEarned - (state.dayEarnedStart || 0);
+  const harvestedToday = state.harvests - (state.dayHarvestsStart || 0);
   const hadPests = state.plots.some((p) => p.pest);
+  const rainedBefore = state.rain;
   endDay(state, rng);
   state.dayTimeLeft = DAY_SECONDS;
+  state.dusk = false;
+  state.duskToastShown = false;
   if (state.over) {
+    // A finished season has nothing to continue: drop its save.
+    clearSave();
+    state.hasSave = false;
     sfx.dayEnd();
     return;
   }
+  state.dayEarnedStart = state.coinsEarned;
+  state.dayHarvestsStart = state.harvests;
+  saveNow(true);
   sfx.dayEnd();
-  if (state.plots.some((p) => p.pest) && !hadPests) sfx.pest();
-  if (state.plots.some((p) => p.pest)) {
-    const count = state.plots.filter((p) => p.pest).length;
-    state.toast = { text: `Aphids on ${count} bed${count > 1 ? 's' : ''} — shoo them!`, at: Date.now() };
-  }
+  // One day-end summary: what the day paid, what ripened, and what
+  // tomorrow brings — rain, or aphids to shoo.
+  const ripened = Math.max(0, state.plots.filter((p) => isMature(p)).length - matureBefore);
+  const parts = [`Day ${endedDay} done: +${earnedToday} coins`, `${harvestedToday} harvested`, `${ripened} newly ripe`];
+  if (state.rain) parts.push('🌧 rain waters the beds');
+  const pestCount = state.plots.filter((p) => p.pest).length;
+  if (pestCount > 0) parts.push(`aphids on ${pestCount} bed${pestCount > 1 ? 's' : ''}!`);
+  state.toast = { text: parts.join(' · '), at: Date.now() };
+  if (state.rain && !rainedBefore) sfx.rain();
+  if (pestCount > 0 && !hadPests) sfx.pest();
 }
 
 function restart() {
@@ -84,8 +124,37 @@ function restart() {
   state.dayTimeLeft = DAY_SECONDS;
   state.facing = 1;
   state.walkAnim = 0;
+  state.hasSave = hasSave();
   input.walkTarget = null;
   input.arriveAction = null;
+}
+
+// Start a brand-new season from the title screen; any saved garden is
+// dropped so Continue never offers a season already abandoned.
+function startNewGame() {
+  clearSave();
+  state.hasSave = false;
+  state.started = true;
+  startMusic();
+}
+
+// Pick up a saved garden from the title screen. A save that fails to load
+// is corrupt or stale, so it is dropped and a new season starts instead.
+function continueGame() {
+  const data = loadSave();
+  if (data && applySave(state, data)) {
+    state.started = true;
+    state.hasSave = true;
+    startMusic();
+    input.walkTarget = null;
+    input.arriveAction = null;
+    return true;
+  }
+  clearSave();
+  state.hasSave = false;
+  state.started = true;
+  startMusic();
+  return false;
 }
 
 const input = createInput(canvas, state, {
@@ -100,32 +169,43 @@ const input = createInput(canvas, state, {
   },
   onSleep: () => sleep(),
   onRestart: () => restart(),
-  onStart: () => {
-    state.started = true;
-    startMusic();
-  },
+  onStart: () => startNewGame(),
+  onContinue: () => continueGame(),
   onUseNearest: () => {
     const i = nearestPlot();
     if (i !== null) actOnPlot(i);
   },
 });
 
-// A click on the canvas starts the game from the title screen.
+// A click on the canvas starts a new game from the title screen.
 canvas.addEventListener('mousedown', () => {
-  if (!state.started) {
-    state.started = true;
-    startMusic();
-  }
+  if (!state.started) startNewGame();
 });
 
 // Staged screenshots: ?shot=day|summer|harvest|season&seed=7
 const shotName = params.get('shot');
 if (shotName) {
   stageShot(state, shotName);
+  // The shot is ready only once the photo atlases have loaded (or
+  // failed and the v7 fallback is in place), so a screenshot never
+  // catches a half-loaded garden. The 8s cap keeps the wait bounded.
+  Promise.race([assetsReady, new Promise((r) => setTimeout(r, 8000))]).then(() => {
+    window.__shotReady = true;
+  });
 }
 
 // The debug handle the playtest scripts use.
-window.__sunnypatch = { state, endDay: () => finishDay(), useToolOn: (i) => actOnPlot(i) };
+window.__sunnypatch = {
+  state,
+  endDay: () => finishDay(),
+  useToolOn: (i) => actOnPlot(i),
+  saveGame: () => saveNow(true),
+  loadSave,
+  hasSave,
+  clearSave,
+  continueGame,
+  startNewGame,
+};
 
 function step(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
@@ -133,6 +213,14 @@ function step(now) {
 
   if (state.started && !state.over && !state.paused && !state.shot) {
     state.dayTimeLeft -= dt;
+    // Dusk: the last ten seconds warn once with a toast and a pulsing HUD.
+    if (state.dayTimeLeft <= 10 && state.dayTimeLeft > 0) {
+      state.dusk = true;
+      if (!state.duskToastShown) {
+        state.duskToastShown = true;
+        say(state, 'The sun is setting — finish up!');
+      }
+    }
     if (state.dayTimeLeft <= 0) finishDay();
   }
 
@@ -156,7 +244,12 @@ function step(now) {
     const dx = input.walkTarget.x - g.x;
     const dy = input.walkTarget.y - g.y;
     const dist = Math.hypot(dx, dy);
-    if (dist < 6) {
+    // A refill stop is roomy on purpose: the old target sat inside the
+    // pond's push-out ring, so the gardener could never arrive at all.
+    // Fourteen pixels is wider than one full step even at a slow frame,
+    // so the arrival can no longer be jumped over.
+    const arriveAt = input.arriveAction === 'refill' ? 14 : 6;
+    if (dist < arriveAt) {
       input.walkTarget = null;
       const action = input.arriveAction;
       input.arriveAction = null;
@@ -182,6 +275,15 @@ function step(now) {
   if (pd < POND.r + 14 && pd > 0.01) {
     g.x = POND.x + (pdx / pd) * (POND.r + 14);
     g.y = POND.y + (pdy / pd) * (POND.r + 14);
+  }
+
+  // The pond tops the can up for free: just walking up to it is enough,
+  // so a tap that lands a little short still works. It fires once per
+  // emptying — a full can never triggers it, so no sound or toast spam.
+  if (state.started && !state.over && !state.paused && !state.shot
+    && g.can < CAN_CAPACITY && nearPond(state)) {
+    playEvent(refillCan(state));
+    say(state, 'Can refilled at the pond!');
   }
 
   drawGame(ctx, state, now);

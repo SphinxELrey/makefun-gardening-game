@@ -5,10 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sunnypatch Garden</title>
 <style>
+  /* Fredoka, the game's display font — bundled in game/fonts, so the
+     game never makes a network request while it runs. */
+  @font-face {
+    font-family: 'Fredoka';
+    font-style: normal;
+    font-weight: 400 700;
+    font-display: swap;
+    src: url('./fonts/Fredoka.woff2') format('woff2');
+  }
   html, body {
     margin: 0;
     padding: 0;
-    background: #2e5d23;
+    background: #F7ECD7;
     height: 100%;
     display: flex;
     align-items: center;

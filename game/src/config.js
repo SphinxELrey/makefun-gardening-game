@@ -15,24 +15,24 @@ export const PLOT_GAP_Y = 22;
 export const GARDEN_X = 214;
 export const GARDEN_Y = 128;
 
-// A day lasts 75 seconds of play; the run is one season of 15 days.
-export const DAY_SECONDS = 75;
+// A day lasts 90 seconds of play; the run is one season of 15 days.
+export const DAY_SECONDS = 90;
 export const DAYS_PER_SEASON = 5;
 export const SEASON_NAMES = ['Spring', 'Summer', 'Autumn'];
 export const TOTAL_DAYS = SEASON_NAMES.length * DAYS_PER_SEASON;
 
 // The gardener walks this fast (pixels per second).
-export const WALK_SPEED = 215;
+export const WALK_SPEED = 250;
 
-// The watering can holds 6 pours; the pond refills it for free.
-export const CAN_CAPACITY = 6;
+// The watering can holds 8 pours; the pond refills it for free.
+export const CAN_CAPACITY = 8;
 
 // Soil holds 0..2 water; a watered day end spends 1. Water carries over.
 export const MOISTURE_MAX = 2;
 
 // Tools, in toolbar order.
 export const TOOLS = [
-  { id: 'hoe', name: 'Hoe', key: '1', hint: 'till soil · pull weeds' },
+  { id: 'hoe', name: 'Hoe', key: '1', hint: 'till soil · pull weeds · uproot crops' },
   { id: 'seeds', name: 'Seeds', key: '2', hint: 'plant the chosen crop' },
   { id: 'water', name: 'Watering can', key: '3', hint: 'water a bed' },
   { id: 'sickle', name: 'Sickle', key: '4', hint: 'harvest ripe crops' },
@@ -77,6 +77,28 @@ export const CROPS = [
 // The season's star crop pays double while its season lasts.
 export const STAR_CROP = ['lettuce', 'tomato', 'pumpkin'];
 
+// Companion planting: these pairs grow faster side by side — a crop with
+// its friend in a neighbouring bed banks one extra growth point a day.
+// Strawberry and pumpkin keep to themselves.
+export const COMPANIONS = {
+  radish: 'lettuce',
+  lettuce: 'radish',
+  sunflower: 'tomato',
+  tomato: 'sunflower',
+};
+
+// Rain: on about one day in four (never day 1) rain waters every tilled
+// bed for free, so the day's growth costs no water at all.
+export const RAIN_CHANCE = 0.25;
+
+// Each season's own light: spring soft pink, summer warm gold, autumn
+// amber. The grass wears the season's tint so it reads at a glance.
+export const SEASON_TINTS = [
+  { glow: 'rgba(255,170,200,0.12)', grass: '#93cf6b' }, // Spring
+  { glow: 'rgba(255,200,60,0.10)', grass: '#8fce62' },  // Summer
+  { glow: 'rgba(220,130,40,0.12)', grass: '#86bd58' },  // Autumn
+];
+
 // What the gardener starts with.
 export const START_COINS = 20;
 export const START_SEEDS = { radish: 4, lettuce: 2, sunflower: 1, tomato: 0, strawberry: 0, pumpkin: 0 };
@@ -109,6 +131,15 @@ export const COLORS = {
 
 // Pond position (world coordinates, centre + radius).
 export const POND = { x: 128, y: 300, r: 62 };
+
+// Refill reach: walking up to the pond tops the can up for free. The
+// pond's push-out ring sits at POND.r + 14, so the click target and the
+// walk target must both live outside it — the old walk target sat 6px
+// inside the ring, and the arrival check (strictly under 6px) could
+// never fire, so the gardener jittered at the pond edge forever.
+export const POND_REFILL_RADIUS = POND.r + 24; // near enough to dip the can in
+export const POND_CLICK_RADIUS = POND.r + 30;  // a finger-sized tap target
+export const POND_WALK_OFFSET = POND.r + 22;   // walk target, outside the ring
 
 // Where the gardener starts the run.
 export const SPAWN = { x: 640, y: 610 };
