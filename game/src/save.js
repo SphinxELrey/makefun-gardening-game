@@ -28,6 +28,8 @@ export function serializeState(state) {
       moisture: p.moisture,
       weed: p.weed,
       pest: p.pest,
+      wilted: !!p.wilted,
+      dryStreak: p.dryStreak || 0,
       crop: p.crop ? { id: p.crop.id, points: p.crop.points } : null,
     })),
     gardener: { ...state.gardener },
@@ -64,7 +66,12 @@ export function applySave(state, data) {
   state.dayHarvestsStart = typeof data.dayHarvestsStart === 'number' ? data.dayHarvestsStart : data.harvests;
   state.seeds = { ...data.seeds };
   state.basket = { ...data.basket };
-  state.plots = data.plots.map((p) => ({ ...p, crop: p.crop ? { ...p.crop } : null }));
+  state.plots = data.plots.map((p) => ({
+    ...p,
+    wilted: !!p.wilted,
+    dryStreak: p.dryStreak || 0,
+    crop: p.crop ? { ...p.crop } : null,
+  }));
   state.gardener = { ...data.gardener };
   state.stats = { ...data.stats };
   state.over = false;
