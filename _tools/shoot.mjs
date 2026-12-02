@@ -143,7 +143,8 @@ async function main() {
       console.log('WARNING: __shotReady never became true; screenshotting anyway');
     }
     await sleep(400);
-    const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
+    const quality = Number(args.quality ?? 90);
+    const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality });
     writeFileSync(args.out, Buffer.from(shot.data, 'base64'));
     console.log('saved', args.out);
   } finally {
