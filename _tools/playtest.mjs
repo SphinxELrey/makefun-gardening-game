@@ -5,10 +5,10 @@
 import {
   createGarden, useToolOn, endDay, refillCan, nearPond, stageOf, isMature,
   seasonOf, seasonName, starCropOf, scoreOf, plotAtPoint, cropById,
-  decideRain, companionOf, hasCompanion,
+  decideRain, companionOf, hasCompanion, goalMet, sellPrice,
 } from '../game/src/garden.js';
 import { serializeState, applySave } from '../game/src/save.js';
-import { DAY_SECONDS, WALK_SPEED, CAN_CAPACITY, SEASON_TINTS, POND, POND_CLICK_RADIUS, POND_WALK_OFFSET, POND_REFILL_RADIUS } from '../game/src/config.js';
+import { DAY_SECONDS, WALK_SPEED, CAN_CAPACITY, SEASON_TINTS, POND, POND_CLICK_RADIUS, POND_WALK_OFFSET, POND_REFILL_RADIUS, SEASON_GOAL_COINS, WILT_AFTER_DRY_DAYS } from '../game/src/config.js';
 import { makeRng } from '../game/src/random.js';
 import { drawGame } from '../game/src/render.js';
 
@@ -456,6 +456,111 @@ const rng = makeRng(7);
   threw = null;
   try { drawGame(stubCtx, u, 1000); } catch (e) { threw = e; }
   check('title draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+}
+
+// 20. Wilting and the season goal: thirst has a cost, water saves,
+// and the run has a target to chase.
+{
+  check('goal is 250 coins', SEASON_GOAL_COINS === 250);
+  check('wilt takes two dry days', WILT_AFTER_DRY_DAYS === 2);
+  const fresh = createGarden(7);
+  check('fresh beds are not wilted', fresh.plots.every((p) => p.wilted === false && p.dryStreak === 0));
+  check('goal unmet at the start', !goalMet(fresh));
+  fresh.coinsEarned = 249;
+  check('goal unmet at 249', !goalMet(fresh));
+  fresh.coinsEarned = 250;
+  check('goal met at 250', goalMet(fresh));
+
+  // Two dry day-ends wilt a crop; one dry day only counts.
+  const s = createGarden(7);
+  s.gardener.tool = 'hoe'; useToolOn(s, 0);
+  s.gardener.tool = 'seeds'; s.gardener.seedId = 'radish'; useToolOn(s, 0);
+  const dry = { next: () => 0.9, chance: () => false };
+  endDay(s, dry);
+  check('one dry day counts but does not wilt', s.plots[0].dryStreak === 1 && !s.plots[0].wilted);
+  endDay(s, dry);
+  check('two dry days wilt the crop', s.plots[0].wilted === true && s.plots[0].dryStreak === 2);
+  check('a wilted crop stops growing', s.plots[0].crop.points === 0);
+  endDay(s, dry);
+  check('wilt holds without water', s.plots[0].wilted === true && s.plots[0].crop.points === 0);
+
+  // Watering a wilted bed saves it at once, and it grows again.
+  s.gardener.tool = 'water';
+  check('watering saves a wilted crop', useToolOn(s, 0) === 'water' && !s.plots[0].wilted && s.plots[0].dryStreak === 0);
+  endDay(s, dry);
+  check('saved crop grows again', s.plots[0].crop.points === 1);
+
+  // Rain rescues a wilted bed for free.
+  const r = createGarden(7);
+  r.gardener.tool = 'hoe'; useToolOn(r, 0);
+  r.gardener.tool = 'seeds'; r.gardener.seedId = 'radish'; useToolOn(r, 0);
+  r.day = 2;
+  endDay(r, dry);
+  endDay(r, dry);
+  check('rain setup wilts the crop', r.plots[0].wilted === true);
+  check('rain waters and rescues', decideRain(r, { next: () => 0.05, chance: (p) => 0.05 < p }) === true && r.plots[0].moisture === 2 && !r.plots[0].wilted);
+
+  // A wilted ripe crop sells for half; a healthy one pays full.
+  check('healthy radish pays 6', sellPrice('radish', 1) === 6);
+  check('wilted radish pays 3', sellPrice('radish', 1, true) === 3);
+  check('wilted star lettuce pays 12', sellPrice('lettuce', 1, true) === 12);
+  const h = createGarden(7);
+  h.gardener.tool = 'hoe'; useToolOn(h, 0);
+  h.gardener.tool = 'seeds'; h.gardener.seedId = 'radish'; useToolOn(h, 0);
+  h.plots[0].crop.points = 1; // ripe
+  h.plots[0].wilted = true;
+  h.gardener.tool = 'sickle';
+  const before = h.coins;
+  check('wilted harvest pays half', useToolOn(h, 0) === 'harvest' && h.coins === before + 3);
+  check('harvest clears the wilt flag', !h.plots[0].wilted && h.plots[0].dryStreak === 0);
+
+  // Uprooting a wilted crop clears the flag with it.
+  const u = createGarden(7);
+  u.gardener.tool = 'hoe'; useToolOn(u, 0);
+  u.gardener.tool = 'seeds'; u.gardener.seedId = 'radish'; useToolOn(u, 0);
+  u.plots[0].wilted = true; u.plots[0].dryStreak = 2;
+  u.gardener.tool = 'hoe';
+  check('uproot clears wilt', useToolOn(u, 0) === 'uproot' && !u.plots[0].wilted && u.plots[0].dryStreak === 0);
+
+  // The wilt fields round-trip in saves; old saves load un-wilted.
+  const v = createGarden(7);
+  v.plots[3].tilled = true; v.plots[3].wilted = true; v.plots[3].dryStreak = 2;
+  const data = serializeState(v);
+  check('save carries wilt', data.plots[3].wilted === true && data.plots[3].dryStreak === 2);
+  const w = createGarden(7);
+  check('wilt restores from save', applySave(w, data) && w.plots[3].wilted === true && w.plots[3].dryStreak === 2);
+  const old = JSON.parse(JSON.stringify(data));
+  delete old.plots[3].wilted; delete old.plots[3].dryStreak;
+  const older = createGarden(7);
+  check('old saves load un-wilted', applySave(older, old) && older.plots[3].wilted === false && older.plots[3].dryStreak === 0);
+
+  // Render: a wilted garden, a met goal and a missed goal all draw
+  // without throwing on the stub canvas.
+  const stubCtx = new Proxy({}, {
+    get(_t, prop) {
+      if (prop === 'measureText') return () => ({ width: 50 });
+      if (prop === 'canvas') return {};
+      return () => {};
+    },
+    set() { return true; },
+  });
+  const g1 = createGarden(7);
+  g1.started = true; g1.day = 12; g1.coinsEarned = 232;
+  g1.plots[8].tilled = true; g1.plots[8].crop = { id: 'radish', points: 1 }; g1.plots[8].wilted = true;
+  g1.plots[13].tilled = true; g1.plots[13].crop = { id: 'pumpkin', points: 4 }; g1.plots[13].wilted = true;
+  let threw = null;
+  try { drawGame(stubCtx, g1, 1000); } catch (e) { threw = e; }
+  check('wilted garden draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const g2 = createGarden(7);
+  g2.started = true; g2.over = true; g2.coinsEarned = 268; g2.day = 15;
+  threw = null;
+  try { drawGame(stubCtx, g2, 2000); } catch (e) { threw = e; }
+  check('goal-met season end draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
+  const g3 = createGarden(7);
+  g3.started = true; g3.over = true; g3.coinsEarned = 120; g3.day = 15;
+  threw = null;
+  try { drawGame(stubCtx, g3, 3000); } catch (e) { threw = e; }
+  check('goal-missed season end draws without throwing', threw === null, threw ? String(threw).slice(0, 80) : '');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
